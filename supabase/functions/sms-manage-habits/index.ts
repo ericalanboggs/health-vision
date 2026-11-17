@@ -207,7 +207,8 @@ function describeOp(p: Op): string {
     case 'edit': {
       const parts: string[] = []
       if (p.days) parts.push(`to ${formatDays(p.days)}`)
-      if (p.time) parts.push(`at ${formatTime(p.time)}`)
+      // Time-only edits read "move X to 10:45am", not "move X at 10:45am".
+      if (p.time) parts.push(`${p.days ? 'at' : 'to'} ${formatTime(p.time)}`)
       return `move “${p.habit_name}” ${parts.join(' ')}`.trim()
     }
     case 'add': {

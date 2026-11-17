@@ -76,6 +76,34 @@ export default function Habits() {
     { label: 'Before Bedtime (9-10pm)', value: 'bedtime', hour: 21 }
   ]
 
+  // A stored reminder_time maps to a preset slot only when it's exactly that slot's
+  // hour. Anything else (e.g. 10:45 set over SMS) is kept as `custom:HH:MM:SS` so the
+  // page shows the real time and saving doesn't snap it back to a preset.
+  const CUSTOM_PREFIX = 'custom:'
+  const slotFromTime = (time) => {
+    if (!time) return 'mid-morning'
+    const [h = '0', m = '0', s = '0'] = time.split(':')
+    const normalized = `${h.padStart(2, '0')}:${m.padStart(2, '0')}:${s.padStart(2, '0')}`
+    const preset = timeOfDayOptions.find(
+      opt => `${String(opt.hour).padStart(2, '0')}:00:00` === normalized
+    )
+    return preset ? preset.value : `${CUSTOM_PREFIX}${normalized}`
+  }
+  const timeFromSlot = (slot) => {
+    if (slot?.startsWith(CUSTOM_PREFIX)) return slot.slice(CUSTOM_PREFIX.length)
+    const opt = timeOfDayOptions.find(o => o.value === slot) || timeOfDayOptions[1]
+    return `${String(opt.hour).padStart(2, '0')}:00:00`
+  }
+  const labelForSlot = (slot) => {
+    if (slot?.startsWith(CUSTOM_PREFIX)) {
+      const [h, m] = slot.slice(CUSTOM_PREFIX.length).split(':').map(Number)
+      const period = h >= 12 ? 'pm' : 'am'
+      const h12 = h % 12 === 0 ? 12 : h % 12
+      return `${h12}:${String(m).padStart(2, '0')}${period}`
+    }
+    return timeOfDayOptions.find(opt => opt.value === slot)?.label || 'Not set'
+  }
+
   // Store userId in ref so loadHabits/loadTrackingConfigs can reuse it
   const userIdRef = useRef(null)
 
@@ -122,18 +150,8 @@ export default function Habits() {
 
         dayCommits[index] = selectedDays
 
-        // Get time preference from first habit
-        if (habitList[0]?.reminder_time) {
-          const time = habitList[0].reminder_time
-          const [hours] = time.split(':')
-          const hour = parseInt(hours)
-
-          // Find matching time slot
-          const matchingSlot = timeOfDayOptions.find(opt => opt.hour === hour)
-          timePrefs[index] = matchingSlot?.value || 'mid-morning'
-        } else {
-          timePrefs[index] = 'mid-morning'
-        }
+        // Get time preference from first habit (keeps non-preset times as custom)
+        timePrefs[index] = slotFromTime(habitList[0]?.reminder_time || habitList[0]?.time_of_day)
       })
 
       setDayCommitments(dayCommits)
@@ -228,18 +246,8 @@ export default function Habits() {
 
           dayCommits[index] = selectedDays
 
-          // Get time preference from first habit
-          if (habitList[0]?.reminder_time) {
-            const time = habitList[0].reminder_time
-            const [hours] = time.split(':')
-            const hour = parseInt(hours)
-
-            // Find matching time slot
-            const matchingSlot = timeOfDayOptions.find(opt => opt.hour === hour)
-            timePrefs[index] = matchingSlot?.value || 'mid-morning'
-          } else {
-            timePrefs[index] = 'mid-morning'
-          }
+          // Get time preference from first habit (keeps non-preset times as custom)
+          timePrefs[index] = slotFromTime(habitList[0]?.reminder_time || habitList[0]?.time_of_day)
         })
 
         setDayCommitments(dayCommits)
@@ -303,8 +311,7 @@ export default function Habits() {
         const habitName = editedHabitNames[index] || originalHabitName
         const selectedDays = dayCommitments[index] || []
         const timeSlot = timePreferences[index] || 'mid-morning'
-        const timeOption = timeOfDayOptions.find(opt => opt.value === timeSlot)
-        const reminderTime = `${String(timeOption.hour).padStart(2, '0')}:00:00`
+        const reminderTime = timeFromSlot(timeSlot)
         const challengeSlug = habitGroups[originalHabitName]?.challenge_slug
 
         selectedDays.forEach(day => {
@@ -389,8 +396,7 @@ export default function Habits() {
           const originalIndex = Object.keys(habitGroups).indexOf(habitName)
           const selectedDays = dayCommitments[originalIndex] || []
           const timeSlot = timePreferences[originalIndex] || 'mid-morning'
-          const timeOption = timeOfDayOptions.find(opt => opt.value === timeSlot)
-          const reminderTime = `${String(timeOption.hour).padStart(2, '0')}:00:00`
+          const reminderTime = timeFromSlot(timeSlot)
           const challengeSlug = habitGroups[habitName]?.[0]?.challenge_slug
 
           selectedDays.forEach(day => {
@@ -495,10 +501,7 @@ export default function Habits() {
       }
       
       const timeSlot = timePreferences[index] || 'mid-morning'
-      const timeOption = timeOfDayOptions.find(opt => opt.value === timeSlot)
-      if (timeOption) {
-        clipboardText += `   Time: ${timeOption.label}\n`
-      }
+      clipboardText += `   Time: ${labelForSlot(timeSlot)}\n`
       
       clipboardText += '\n'
     })
@@ -543,13 +546,12 @@ export default function Habits() {
     groupedHabits.forEach(([habitName, habitList], index) => {
       const committedDays = dayCommitments[index] || []
       const timePreference = timePreferences[index] || 'mid-morning'
-      const timeOption = timeOfDayOptions.find(opt => opt.value === timePreference)
-      const eventHour = timeOption ? timeOption.hour : 9
-      
+      const [eventHour, eventMinute] = timeFromSlot(timePreference).split(':').map(Number)
+
       if (committedDays.length > 0) {
         committedDays.forEach(day => {
           const eventDate = getNextDayOccurrence(day, now)
-          eventDate.setHours(eventHour, 0, 0, 0)
+          eventDate.setHours(eventHour, eventMinute, 0, 0)
           
           const startDate = formatICSDate(eventDate)
           const endDate = formatICSDate(new Date(eventDate.getTime() + 20 * 60 * 1000))
@@ -905,6 +907,9 @@ END:VEVENT
                               onChange={(e) => handleTimePreferenceChange(index, e.target.value)}
                               className="w-full lg:min-w-[200px] px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-summit-emerald focus:border-summit-emerald transition"
                             >
+                              {timeSlot.startsWith(CUSTOM_PREFIX) && (
+                                <option value={timeSlot}>{labelForSlot(timeSlot)}</option>
+                              )}
                               {timeOfDayOptions.map(option => (
                                 <option key={option.value} value={option.value}>
                                   {option.label}
@@ -948,7 +953,7 @@ END:VEVENT
                             <strong>Days:</strong> {committedDays.length > 0 ? formatDaysDisplay(convertShortToFullDays(committedDays)) : 'Not set'}
                           </p>
                           <p>
-                            <strong>Time:</strong> {timeOfDayOptions.find(opt => opt.value === timeSlot)?.label || 'Not set'}
+                            <strong>Time:</strong> {labelForSlot(timeSlot)}
                           </p>
                         </div>
 
