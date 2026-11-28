@@ -209,9 +209,9 @@ export default function ChallengeAddHabit() {
         return
       }
 
-      // Save tracking config with challenge_slug
+      // Save tracking config with challenge_slug. Check-ins on by default, like every new habit.
       await saveTrackingConfig(habit.action, {
-        tracking_enabled: false,
+        tracking_enabled: true,
         tracking_type: 'boolean',
         challenge_slug: slug,
       })

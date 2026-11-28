@@ -79,6 +79,49 @@ describe('habitService', () => {
       expect(result.success).toBe(true)
     })
 
+    it('turns check-ins on for new habits without overriding existing settings', async () => {
+      const mockSelect = vi.fn().mockResolvedValue({ data: mockHabits, error: null })
+      const mockInsert = vi.fn().mockReturnValue({ select: mockSelect })
+      const mockDeleteIs = vi.fn().mockResolvedValue({ error: null })
+      const mockDeleteEq3 = vi.fn().mockReturnValue({ is: mockDeleteIs })
+      const mockDeleteEq2 = vi.fn().mockReturnValue({ eq: mockDeleteEq3 })
+      const mockDeleteEq1 = vi.fn().mockReturnValue({ eq: mockDeleteEq2 })
+      const mockDelete = vi.fn().mockReturnValue({ eq: mockDeleteEq1 })
+      const mockUpsert = vi.fn().mockResolvedValue({ error: null })
+      mockFrom.mockReturnValue({ delete: mockDelete, insert: mockInsert, upsert: mockUpsert })
+
+      const result = await saveHabits([
+        { habit_name: 'Walk', day_of_week: 1, reminder_time: '07:00' },
+        { habit_name: 'Walk', day_of_week: 3, reminder_time: '07:00' },
+        { habit_name: 'Breathe', day_of_week: 1, reminder_time: '08:00', challenge_slug: 'stress-free' },
+      ])
+
+      expect(result.success).toBe(true)
+      expect(mockFrom).toHaveBeenCalledWith('habit_tracking_config')
+      expect(mockUpsert).toHaveBeenCalledTimes(1)
+      const [rows, options] = mockUpsert.mock.calls[0]
+      expect(rows).toEqual([
+        { user_id: 'user-123', habit_name: 'Walk', tracking_enabled: true, tracking_type: 'boolean' },
+        { user_id: 'user-123', habit_name: 'Breathe', tracking_enabled: true, tracking_type: 'boolean', challenge_slug: 'stress-free' },
+      ])
+      expect(options).toEqual({ onConflict: 'user_id,habit_name', ignoreDuplicates: true })
+    })
+
+    it('still saves habits if the check-in default fails', async () => {
+      const mockSelect = vi.fn().mockResolvedValue({ data: mockHabits, error: null })
+      const mockInsert = vi.fn().mockReturnValue({ select: mockSelect })
+      const mockDeleteIs = vi.fn().mockResolvedValue({ error: null })
+      const mockDeleteEq3 = vi.fn().mockReturnValue({ is: mockDeleteIs })
+      const mockDeleteEq2 = vi.fn().mockReturnValue({ eq: mockDeleteEq3 })
+      const mockDeleteEq1 = vi.fn().mockReturnValue({ eq: mockDeleteEq2 })
+      const mockDelete = vi.fn().mockReturnValue({ eq: mockDeleteEq1 })
+      const mockUpsert = vi.fn().mockResolvedValue({ error: { message: 'boom' } })
+      mockFrom.mockReturnValue({ delete: mockDelete, insert: mockInsert, upsert: mockUpsert })
+
+      const result = await saveHabits([{ habit_name: 'Walk', day_of_week: 1 }])
+      expect(result.success).toBe(true)
+    })
+
     it('handles database errors gracefully', async () => {
       const mockError = { message: 'Database error' }
       const mockSelect = vi.fn().mockResolvedValue({ data: null, error: mockError })

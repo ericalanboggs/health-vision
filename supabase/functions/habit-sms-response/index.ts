@@ -255,7 +255,8 @@ async function buildHabitList(supabase: ReturnType<typeof createClient>, userId:
     // tracking_enabled=false only stops the evening check-in; reminders still fire. The web's
     // "Track Details" switch (off by default) and challenge habits set it too, so never call it
     // "paused": most of these habits were never paused by the user.
-    const paused = cfg.get(e.name)?.tracking_enabled === false ? ' (check-ins off)' : ''
+    // No config row also means no check-in (habit-sms-followup only asks for tracking_enabled=true).
+    const paused = cfg.get(e.name)?.tracking_enabled !== true ? ' (check-ins off)' : ''
     const challenge = e.slug ? ` [${e.slug}]` : ''
     const when = `${formatDays([...e.days])}${e.time ? ` at ${formatTime(e.time)}` : ''}`
     return `• ${e.name}${challenge}: ${when}${paused}`

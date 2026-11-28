@@ -9,6 +9,38 @@ import { trackEvent } from '../lib/posthog'
  */
 
 /**
+ * New habits get the evening check-in ("did you do it?") ON by default: create a yes/no
+ * tracking config for any habit that doesn't have one yet. Existing configs are left alone
+ * (ignoreDuplicates), so a habit someone switched to "Track Details: off", or set up as a
+ * counted habit, keeps its settings. Best-effort: a failure here never blocks saving habits.
+ *
+ * The follow-up already skips any habit logged that day (habit-sms-followup), so a habit
+ * checked off early never gets asked about.
+ */
+const ensureCheckInsOnByDefault = async (userId, habitRows) => {
+  try {
+    const byName = new Map()
+    for (const h of habitRows) {
+      if (!byName.has(h.habit_name)) byName.set(h.habit_name, h.challenge_slug || null)
+    }
+    const configs = [...byName].map(([habit_name, challenge_slug]) => ({
+      user_id: userId,
+      habit_name,
+      tracking_enabled: true,
+      tracking_type: 'boolean',
+      ...(challenge_slug ? { challenge_slug } : {}),
+    }))
+    if (configs.length === 0) return
+    const { error } = await supabase
+      .from('habit_tracking_config')
+      .upsert(configs, { onConflict: 'user_id,habit_name', ignoreDuplicates: true })
+    if (error) console.error('Error defaulting check-ins on:', error)
+  } catch (error) {
+    console.error('Error in ensureCheckInsOnByDefault:', error)
+  }
+}
+
+/**
  * Save habits (creates new habits, replacing any existing ones)
  * @param {Array} habits - Array of habit objects with { habit_name, day_of_week, reminder_time, timezone }
  * @returns {Promise<{success: boolean, data?: any, error?: any}>}
@@ -59,6 +91,8 @@ export const saveHabits = async (habits) => {
       trackEvent('habits_save_failed', { error: error.message })
       return { success: false, error }
     }
+
+    await ensureCheckInsOnByDefault(user.id, habitsToInsert)
 
     trackEvent('habits_saved', {
       habitCount: habits.length,
