@@ -191,14 +191,14 @@ export const doSomething = async (params) => {
 | `sms-backup-plan` | Internal (from twilio-webhook) | **YES** | BACKUP keyword state machine for plan adjustment |
 | `sms-reflection-response` | Internal (from twilio-webhook) | **YES** | Multi-turn Sunday reflection conversation (3 exchanges → parse → save) |
 | `habit-sms-followup` | Cron (every 15 min) | **YES** | Sends habit tracking followup SMS (1 habit at a time). Branches on `profile.sms_conversational` — true → AI-generated Summit Coach voice, false → existing templated copy |
-| `send-sms-reminders` | Cron | **YES** | Morning habit reminder SMS with vision-aligned messaging. Branches on `profile.sms_conversational` — true → terse conversational prompt, false → existing "Hi {name}!" prompt |
+| `send-sms-reminders` | Cron | NO (live 2026-11-28; cron sends the service-role JWT) | Morning habit reminder SMS with vision-aligned messaging. Branches on `profile.sms_conversational` — true → terse conversational prompt, false → existing "Hi {name}!" prompt |
 | `send-admin-sms` | Frontend POST | **YES** | Admin bulk SMS tool; sets 24h AI hold on recipients |
 | `send-admin-email` | Frontend POST | **YES** | Admin email tool with `{{name}}` template support |
 | `send-welcome-email` | DB trigger (pg_net) | **YES** | Day-1 founder letter; skips lite users |
 | `notify-new-signup` | DB trigger (pg_net) | **YES** | Admin notification email on new signup |
-| `send-onboarding-emails` | Cron | **YES** | Multi-day drip email campaign |
+| `send-onboarding-emails` | Cron | NO (live 2026-11-28; cron sends the service-role JWT) | Multi-day drip email campaign |
 | `send-trial-drip-emails` | Cron | **YES** | Trial period education emails |
-| `send-trial-expiry-sms` | Cron (daily 2PM UTC) | **YES** | Farewell SMS with SUMMIT50 promo code when the trial expires (fires off `trial_ends_at`, currently 14 days) |
+| `send-trial-expiry-sms` | Cron (daily 2PM UTC) | NO (live 2026-11-28; cron sends the service-role JWT) | Farewell SMS with SUMMIT50 promo code when the trial expires (fires off `trial_ends_at`, currently 14 days) |
 | `send-habit-setup-emails` | Cron | **YES** | Habit setup confirmation emails |
 | `send-habit-tracking-emails` | Cron | **YES** | Daily habit tracking reminder emails |
 | `send-reflection-reminders` | Cron (Sunday 6PM UTC) | **YES** | AI-generated week synopsis opener → creates reflection session. Skips users who signed up Fri/Sat/Sun (too new for reflection). |
@@ -208,7 +208,7 @@ export const doSomething = async (params) => {
 | `generate-all-weekly-digests` | Cron | **YES** | Batch digest generator |
 | `send-confidence-check` | Cron (Monday mid-morning) | **YES** | **Biweekly** habit summary + confidence question (1-5). Cron runs weekly but each user is gated to once every ~2 weeks via a 13-day lookback on prior `confidence_check` sends. Skips users < 7 days old and **excludes Motivation Mode users** (`motivation_mode = false`). |
 | `send-challenge-completion-sms` | Cron (Monday 2PM UTC) | **YES** | AI congratulations SMS + archive prompt when challenge completed |
-| `send-weekly-synthesis-sms` | Cron | **YES** | SMS weekly summary |
+| `send-weekly-synthesis-sms` | Cron | NO (live 2026-11-28; cron sends the service-role JWT) | SMS weekly summary |
 | `daily-health-report` | Cron | **YES** | Daily summary report |
 | `delivery-completeness-check` | Cron/manual | **YES** | Audit SMS/email delivery |
 | `send-phone-verification` | Frontend POST | NO | Sends OTP for phone verification |
@@ -232,7 +232,7 @@ export const doSomething = async (params) => {
 | `generate-weekly-tracker` | Manual POST (cron-ready) | **YES** | Generates a printable one-page weekly habit tracker PDF and emails it as an attachment via Resend. Uses pdf-lib + embedded Inter TTFs (fetched from jsdelivr, module-cached). Accepts `{userId}` or `{email}` and optional `{weekStart}`. |
 | `export-coaching-brief` | Frontend POST (admin) | **YES** | Generates a session-ready coaching brief (Markdown) for a user. Gathers profile, vision, reflections, active habits, and merged SMS conversation; uses gpt-4o-mini to synthesize the brief + appends the full SMS transcript. Verifies admin JWT internally (returns sensitive data). Accepts `{userId}`, returns `{markdown, filename}`. Surfaced via the Summarize icon on the admin user detail page. |
 | `generate-motivation-batch` | Cron (weekly) + admin POST | **YES** | Builds a week of Motivation Mode content (video/article/quote) per `motivation_mode` user. Two-pass: plan an arc from the steering prompt → resolve real candidates (YouTube + Tavily) → LLM picks + frames the actual piece → link-verify. Inserts `pending_review`. Admin body `{userId, regenerate}`. See §7.6. |
-| `send-daily-motivation` | Cron (every 30 min) | **YES** | Sends the next approved Motivation Mode item at ~9:30am user-local (once/day guard) + the weekly readiness ruler on the user's `motivation_checkin_day`. See §7.6. |
+| `send-daily-motivation` | Cron (every 30 min) | NO (live 2026-11-28; cron sends the service-role JWT) | Sends the next approved Motivation Mode item at ~9:30am user-local (once/day guard) + the weekly readiness ruler on the user's `motivation_checkin_day`. See §7.6. |
 | `app-send-message` | User iOS app POST | NO (user JWT) | A message typed in the user app's Coach chat. Authenticates the user, rate-limits (20 / 5 min), then forwards to `twilio-webhook` as `From=<user phone>` with `x-summit-channel: app` + service-role bearer, so it runs the same routing as an SMS. Requires `messaging_channel = 'app'`. See §5 "App Messaging Channel". |
 | `app-register-device` | User iOS app POST | NO (user JWT) | Registers/unregisters the user app's APNs token (`user_push_tokens`); `channel: 'app'\|'sms'` switches the user's messaging channel (`'app'` also sets `sms_opt_in = true`, the consent flag every sender requires). |
 | `sms-motivation-checkin` | Internal (from twilio-webhook) | **YES** | Multi-turn weekly readiness check-in (1–10 ruler → feedback → handoff). At readiness ≥7 twice (or early hand-raise) clears `motivation_mode` and hands off to `sms-add-habit`. See §7.6. |
@@ -516,7 +516,9 @@ in-app instead of by SMS — free push instead of paid Twilio, and works for use
 - **Visibility:** users can read their own `sms_messages` rows **except** `twilio_status = 'internal'`
   (e.g. `[COACH FLAG]` escalation notes) — RLS in `20261128_app_messaging_channel.sql`.
 - **Deploy gotcha:** each function bundles its own copy of `_shared/sms.ts`, so a sender only routes
-  to the app after it's **redeployed**. Apply the migration before redeploying senders.
+  to the app after it's **redeployed**. Apply the migration before redeploying senders. All 22 senders were redeployed 2026-11-28 with app routing + reply buttons;
+  each kept its live `verify_jwt` setting (check `supabase functions list -o json` before redeploying —
+  that, not this doc, is the source of truth).
 - **Reply buttons (added 2026-11-29):** `sendSMS({ ..., quickReplies })` with a set from
   `_shared/quick_replies.ts` (`trackYesNoReplies`, `confidenceReplies`, `confirmReplies`,
   `readinessReplies`). For app delivery it's stored in `sms_messages.quick_replies` and sent in the
