@@ -517,6 +517,14 @@ in-app instead of by SMS — free push instead of paid Twilio, and works for use
   (e.g. `[COACH FLAG]` escalation notes) — RLS in `20261128_app_messaging_channel.sql`.
 - **Deploy gotcha:** each function bundles its own copy of `_shared/sms.ts`, so a sender only routes
   to the app after it's **redeployed**. Apply the migration before redeploying senders.
+- **Reply buttons (added 2026-11-29):** `sendSMS({ ..., quickReplies })` with a set from
+  `_shared/quick_replies.ts` (`trackYesNoReplies`, `confidenceReplies`, `confirmReplies`,
+  `readinessReplies`). For app delivery it's stored in `sms_messages.quick_replies` and sent in the
+  push as `quick_replies` + `aps.category = SUMMIT_<KIND>` (the app registers those categories for
+  lock-screen buttons). A tap sends the button's `value` ("Y", "3", "YES") as a normal inbound
+  message, so reply handlers don't change. **A value must be text the existing handler already
+  parses.** Ignored for SMS. Wired in: habit-sms-followup (yes/no habits), send-confidence-check,
+  sms-manage-habits (confirm), sms-motivation-checkin (readiness ruler).
 - **Known v1 gaps:** copy is SMS-flavoured ("Reply Y or N", "Text ADD"); STOP from the app sets
   `sms_opt_in = false`, which stops app messages too (intended: it's the messaging consent flag).
 
