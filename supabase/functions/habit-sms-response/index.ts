@@ -252,7 +252,10 @@ async function buildHabitList(supabase: ReturnType<typeof createClient>, userId:
     byName.set(r.habit_name, e)
   }
   const lines = [...byName.values()].map((e) => {
-    const paused = cfg.get(e.name)?.tracking_enabled === false ? ' (paused)' : ''
+    // tracking_enabled=false only stops the evening check-in; reminders still fire. The web's
+    // "Track Details" switch (off by default) and challenge habits set it too, so never call it
+    // "paused": most of these habits were never paused by the user.
+    const paused = cfg.get(e.name)?.tracking_enabled === false ? ' (check-ins off)' : ''
     const challenge = e.slug ? ` [${e.slug}]` : ''
     const when = `${formatDays([...e.days])}${e.time ? ` at ${formatTime(e.time)}` : ''}`
     return `• ${e.name}${challenge}: ${when}${paused}`

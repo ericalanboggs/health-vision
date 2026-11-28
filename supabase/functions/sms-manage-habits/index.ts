@@ -203,8 +203,9 @@ function buildPlan(rawOps: any[], habits: Habit[]): { plan: Op[]; unresolved: st
 function describeOp(p: Op): string {
   switch (p.op) {
     case 'archive': return `archive “${p.habit_name}”`
-    case 'pause': return `pause reminders for “${p.habit_name}”`
-    case 'resume': return `turn reminders back on for “${p.habit_name}”`
+    // Pause only turns off the evening check-in (tracking_enabled); the daily reminder keeps firing.
+    case 'pause': return `turn off check-ins for “${p.habit_name}”`
+    case 'resume': return `turn check-ins back on for “${p.habit_name}”`
     case 'edit': {
       const parts: string[] = []
       if (p.days) parts.push(`to ${formatDays(p.days)}`)
