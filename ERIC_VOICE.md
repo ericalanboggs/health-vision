@@ -7,8 +7,21 @@ emails, AI prompts — use `SUMMIT_COACH_VOICE.md` instead.)*
 
 ## The one-line version
 
-Direct, warm, and a little dramatic — a guy who thinks out loud, lands on the
+Direct, warm, and a little dramatic: a guy who thinks out loud, lands on the
 honest version, and roots for you without going soft.
+
+## Quick rules (checklist)
+
+The full set, at a glance. Detail on each lives in the sections below.
+
+- Short controlled sentences, one idea each
+- Hedge-then-land rhythm
+- Plain words with rationed flair
+- Name the mechanism when there's a real term for it
+- Uplifting but earned, never patronizing positivity
+- Dry humor
+- Human, not slick
+- No em dashes
 
 ## How the sentences move
 

@@ -190,7 +190,7 @@ export const doSomething = async (params) => {
 | `habit-sms-response` | Internal (from twilio-webhook) | **YES** | 3-step AI pipeline: pending clarification → followup context → smart parse |
 | `sms-backup-plan` | Internal (from twilio-webhook) | **YES** | BACKUP keyword state machine for plan adjustment |
 | `sms-reflection-response` | Internal (from twilio-webhook) | **YES** | Multi-turn Sunday reflection conversation (3 exchanges → parse → save) |
-| `habit-sms-followup` | Cron (every 15 min) | **YES** | Sends habit tracking followup SMS (1 habit at a time). Branches on `profile.sms_conversational` — true → AI-generated Summit Coach voice, false → existing templated copy |
+| `habit-sms-followup` | Cron (every 15 min) | **YES** | Sends habit tracking followup SMS (1 habit at a time). Branches on `profile.sms_conversational` — true → AI-generated Summit Coach voice, false → existing templated copy. **Asks only about habits with `tracking_enabled = true` that have no entry for today** — checking a habit off (or logging any count) in the web/app skips its follow-up. New habits get check-ins ON by default (`saveHabits` → `ensureCheckInsOnByDefault`, 2026-11-28); "pause" = check-ins off, reminders still fire. |
 | `send-sms-reminders` | Cron | NO (live 2026-11-28; cron sends the service-role JWT) | Morning habit reminder SMS with vision-aligned messaging. Branches on `profile.sms_conversational` — true → terse conversational prompt, false → existing "Hi {name}!" prompt |
 | `send-admin-sms` | Frontend POST | **YES** | Admin bulk SMS tool; sets 24h AI hold on recipients |
 | `send-admin-email` | Frontend POST | **YES** | Admin email tool with `{{name}}` template support |
