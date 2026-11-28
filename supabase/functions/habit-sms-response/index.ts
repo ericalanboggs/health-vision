@@ -573,7 +573,7 @@ SUMMIT FAQ (use when the user asks about features):
 - Coaching: 1-on-1 sessions with Coach Eric on Plus and Premium plans. go.summithealth.app/coaching. Or book a free intro call: cal.com/summit-health/15min
 - Follow-up time: Change when you get daily check-in texts in your Profile under "Habit Preferences." go.summithealth.app/profile-setup
 - Subscription: Manage your plan, billing, or cancel at go.summithealth.app/profile-setup — tap "Manage Subscription."
-- Cancel/pause SMS: Text STOP anytime to stop all SMS.
+- Cancel/pause texts: Over SMS, text STOP anytime to stop all texts. In the Summit iPhone app, STOP does nothing: notifications are turned off in iPhone Settings, and Profile in the app switches between App and Text messages. Only mention STOP when asked how to stop texts.
 - ARCHIVE: Text ARCHIVE to shelve habits from a completed challenge. Restore them anytime from the Habits page.
 
 Respond with JSON only. Localize ONLY "response" (the user reads it); keep "flag_reason" in English (internal):

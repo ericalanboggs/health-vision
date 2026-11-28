@@ -91,10 +91,44 @@ export async function sendSMS(
 }
 
 /**
+ * Carrier/TCPA compliance boilerplate ("Reply STOP to opt out.", "Msg & data rates may apply.")
+ * is required on SMS only. In the app it's noise, and STOP/HELP mean nothing there, so it's
+ * stripped from in-app messages. Covers the en/es/pt-BR strings in _shared/i18n.ts and the
+ * common English variants senders hard-code.
+ */
+const SMS_COMPLIANCE_PATTERNS: RegExp[] = [
+  // "Reply STOP to opt out." / "Reply HELP for help, STOP to cancel." / "Text STOP to stop."
+  /\b(?:Reply|Text|Txt)\s+(?:HELP\b[^.!\n]*?,\s*)?STOP\b[^.!\n]*[.!]?/gi,
+  /\b(?:Reply|Text)\s+HELP\b[^.!\n]*[.!]?/gi,
+  // es / pt-BR: "Responde/Responda (HELP para ayuda/ajuda,) STOP para cancelar."
+  /\bRespond[ea]\s+(?:HELP\b[^.!\n]*?,\s*)?STOP\b[^.!\n]*[.!]?/gi,
+  /\bMsg\s*(?:&|and)\s*data\s+rates\s+may\s+apply[.!]?/gi,
+  /\bMsg\s+frequency\s+varies[.!]?/gi,
+  /\bLa\s+frecuencia\s+varía[.!]?/gi,
+  /\bA\s+frequência\s+varia[.!]?/gi,
+  /\bPueden\s+aplicar\s+tarifas\s+de\s+mensajes\s+y\s+datos[.!]?/gi,
+  /\bPodem\s+incidir\s+tarifas\s+de\s+mensagem\s+e\s+dados[.!]?/gi,
+]
+
+export function stripSmsCompliance(body: string): string {
+  let out = body
+  for (const re of SMS_COMPLIANCE_PATTERNS) out = out.replace(re, '')
+  return out
+    .replace(/[ \t]+([.,!?])/g, '$1')   // space left before punctuation
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/**
  * Deliver to the user app if the recipient is on the 'app' channel and has a working device.
  * Returns null whenever the message should go by SMS instead.
  */
-async function tryAppDelivery(payload: SMSPayload, logOptions?: SMSLogOptions): Promise<SMSResult | null> {
+async function tryAppDelivery(rawPayload: SMSPayload, logOptions?: SMSLogOptions): Promise<SMSResult | null> {
+  // Same message minus SMS-only compliance text. If routing falls back to SMS, sendSMS sends
+  // the original payload, footer intact.
+  const payload = { ...rawPayload, body: stripSmsCompliance(rawPayload.body) || rawPayload.body }
   if (!apnsConfigured()) return null
   // deno-lint-ignore no-explicit-any -- callers pass clients created with different generics
   const supabase: any = logOptions?.supabase ?? serviceClient()

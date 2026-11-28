@@ -527,8 +527,15 @@ in-app instead of by SMS — free push instead of paid Twilio, and works for use
   message, so reply handlers don't change. **A value must be text the existing handler already
   parses.** Ignored for SMS. Wired in: habit-sms-followup (yes/no habits), send-confidence-check,
   sms-manage-habits (confirm), sms-motivation-checkin (readiness ruler).
-- **Known v1 gaps:** copy is SMS-flavoured ("Reply Y or N", "Text ADD"); STOP from the app sets
-  `sms_opt_in = false`, which stops app messages too (intended: it's the messaging consent flag).
+- **SMS compliance text never reaches the app (2026-11-28):** `stripSmsCompliance()` in
+  `_shared/sms.ts` removes "Reply STOP to opt out." / "Reply HELP…" / "Msg & data rates may apply." /
+  "Msg frequency varies." (en/es/pt-BR) from in-app deliveries, from both the push and the logged row.
+  An SMS fallback sends the original, footer intact. So senders keep appending the footer
+  unconditionally; don't branch on channel in each sender. In twilio-webhook, STOP/UNSUBSCRIBE/HELP/
+  START/SUBSCRIBE/YES-opt-in are handled **only for real SMS**. From the app they go to the coach as
+  ordinary words and never touch `sms_opt_in`. App users control delivery with the App/Text switch
+  and iOS notification settings.
+- **Known v1 gap:** non-compliance copy is still SMS-flavoured ("Reply Y or N", "Text ADD").
 
 ### AI Coaching System
 

@@ -289,7 +289,13 @@ serve(async (req) => {
 
     // Handle STOP/HELP keywords (Twilio handles these automatically, but we can log them)
     const upperBody = messageBody.toUpperCase().trim()
-    if (upperBody === 'STOP' || upperBody === 'UNSUBSCRIBE') {
+    // STOP/HELP/START are carrier compliance keywords and only mean something over SMS. In the
+    // app they're ordinary words ("stop", "help") and go to the coach like any other message;
+    // an app user controls delivery with the App/Text switch and iOS notification settings.
+    // (Without this, typing "stop" in the app would flip sms_opt_in off and silently halt
+    // every automated message, since all senders filter on it.)
+    const smsKeyword = isAppInbound ? '' : upperBody
+    if (smsKeyword === 'STOP' || smsKeyword === 'UNSUBSCRIBE') {
       console.log(`User ${fromPhone} requested opt-out via SMS`)
       // Twilio handles the opt-out automatically
       // Optionally update the user's sms_opt_in to false
@@ -302,7 +308,7 @@ serve(async (req) => {
       }
     }
 
-    if (upperBody === 'HELP') {
+    if (smsKeyword === 'HELP') {
       console.log(`User ${fromPhone} requested help via SMS`)
       const helpResult = await sendSMS({ to: fromPhone, body: t('help_response', profile?.preferred_language || 'en') })
       if (!helpResult.success) {
@@ -315,7 +321,7 @@ serve(async (req) => {
     // A "YES" confirming a habit/backup/reflection/manage action must reach that flow — it must
     // NOT be hijacked into the subscribe confirmation just because sms_opt_in happens to be false.
     let yesIsInFlowReply = false
-    if (upperBody === 'YES' && userId && (!profile || !profile.sms_opt_in)) {
+    if (smsKeyword === 'YES' && userId && (!profile || !profile.sms_opt_in)) {
       const nowIso = new Date().toISOString()
       const sessionChecks = await Promise.all(
         [
@@ -330,8 +336,8 @@ serve(async (req) => {
       )
       yesIsInFlowReply = sessionChecks.some((r) => r.data)
     }
-    const isOptInKeyword = upperBody === 'START' || upperBody === 'SUBSCRIBE' ||
-      (upperBody === 'YES' && (!profile || !profile.sms_opt_in) && !yesIsInFlowReply)
+    const isOptInKeyword = smsKeyword === 'START' || smsKeyword === 'SUBSCRIBE' ||
+      (smsKeyword === 'YES' && (!profile || !profile.sms_opt_in) && !yesIsInFlowReply)
     if (isOptInKeyword) {
       console.log(`User ${fromPhone} requested opt-in via SMS keyword: ${upperBody}`)
       if (userId) {
