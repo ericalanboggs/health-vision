@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { confidenceReplies } from '../_shared/quick_replies.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -179,7 +180,7 @@ serve(async (_req: Request) => {
         extra: { user_id: profile.id, sent_by_type: 'confidence_check' },
       }
 
-      const result = await sendSMS({ to: profile.phone, body: message }, logOpts)
+      const result = await sendSMS({ to: profile.phone, body: message, quickReplies: confidenceReplies() }, logOpts)
 
       if (result.success) {
         console.log(`\u2713 Confidence check sent to ${profile.id} (${firstName})`)

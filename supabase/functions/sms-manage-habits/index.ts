@@ -22,6 +22,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS } from '../_shared/sms.ts'
+import { confirmReplies, type QuickReplySet } from '../_shared/quick_replies.ts'
 import { parseDays, parseTime, formatDays, formatTime, WEEKDAYS } from '../_shared/scheduleParse.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
@@ -312,8 +313,8 @@ serve(async (req) => {
     const timezone = profile.timezone || 'America/Chicago'
     const userName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || null
 
-    const send = (msg: string) =>
-      sendSMS({ to: from, body: msg }, { supabase, logTable: 'sms_messages', extra: { user_id: userId, user_name: userName, sent_by_type: 'system' } })
+    const send = (msg: string, quickReplies?: QuickReplySet) =>
+      sendSMS({ to: from, body: msg, quickReplies }, { supabase, logTable: 'sms_messages', extra: { user_id: userId, user_name: userName, sent_by_type: 'system' } })
 
     // Active confirm session?
     const { data: session } = await supabase
@@ -338,7 +339,7 @@ serve(async (req) => {
         return emptyTwiml()
       }
       // Unclear reply during confirmation → re-ask once.
-      await send(`Just to confirm, I'm about to ${plan.map(describeOp).join('; ')}. Reply YES to do it, or NO to cancel.`)
+      await send(`Just to confirm, I'm about to ${plan.map(describeOp).join('; ')}. Reply YES to do it, or NO to cancel.`, confirmReplies())
       return emptyTwiml()
     }
 
@@ -356,7 +357,7 @@ serve(async (req) => {
 
     await supabase.from('sms_manage_habit_sessions').insert({ user_id: userId, step: 'awaiting_confirm', context: { plan } })
     const unresolvedNote = unresolved.length ? ` (I couldn't match: ${unresolved.join(', ')}.)` : ''
-    await send(`Just to confirm, I'll ${plan.map(describeOp).join('; ')}.${unresolvedNote} Reply YES to do it, or NO to cancel.`)
+    await send(`Just to confirm, I'll ${plan.map(describeOp).join('; ')}.${unresolvedNote} Reply YES to do it, or NO to cancel.`, confirmReplies())
     return emptyTwiml()
   } catch (e) {
     console.error('sms-manage-habits error:', e)

@@ -9,6 +9,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendApnsAlert, apnsConfigured, type ApnsEnvironment } from './apns.ts'
+import { notificationCategory, type QuickReplySet } from './quick_replies.ts'
 
 /**
  * True when a coach has manually taken over the SMS conversation (admin_sms_hold_until
@@ -45,6 +46,12 @@ export interface SMSPayload {
    * always SMS.
    */
   channel?: 'auto' | 'sms'
+  /**
+   * Reply buttons for the iOS app (see _shared/quick_replies.ts). Shown in the chat and on the
+   * lock screen when the message is delivered in-app; ignored for SMS, whose body already says
+   * how to reply.
+   */
+  quickReplies?: QuickReplySet
 }
 
 export interface SMSLogOptions {
@@ -125,8 +132,10 @@ async function tryAppDelivery(payload: SMSPayload, logOptions?: SMSLogOptions): 
         alert: { title: 'Summit', body: truncate(payload.body, 180) },
         sound: 'default',
         'thread-id': 'summit-coach',
+        ...(payload.quickReplies ? { category: notificationCategory(payload.quickReplies.kind) } : {}),
       },
       type: 'message',
+      ...(payload.quickReplies ? { quick_replies: payload.quickReplies } : {}),
     },
   )
 
@@ -145,11 +154,11 @@ async function tryAppDelivery(payload: SMSPayload, logOptions?: SMSLogOptions): 
   // to the caller's table when given, otherwise to sms_messages.
   try {
     if (logOptions) {
-      await logSMS(logOptions, payload.to, payload.body, null, 'sent', null, 'app')
+      await logSMS(logOptions, payload.to, payload.body, null, 'sent', null, 'app', payload.quickReplies)
     } else {
       await logSMS(
         { supabase, logTable: 'sms_messages', extra: { user_id: profile.id, ...(payload.mediaUrl ? { media_url: payload.mediaUrl } : {}) } },
-        payload.to, payload.body, null, 'sent', null, 'app',
+        payload.to, payload.body, null, 'sent', null, 'app', payload.quickReplies,
       )
     }
   } catch (err) {
@@ -263,7 +272,8 @@ async function logSMS(
   sid: string | null,
   status: string,
   errorMsg: string | null,
-  channel: MessageChannel = 'sms'
+  channel: MessageChannel = 'sms',
+  quickReplies?: QuickReplySet,
 ): Promise<void> {
   const { supabase, logTable, extra = {} } = opts
 
@@ -279,6 +289,8 @@ async function logSMS(
       // Only written for app messages: SMS rows rely on the column default ('sms'), so SMS
       // logging keeps working even if a function ships before the channel migration.
       ...(channel === 'app' ? { channel } : {}),
+      // Buttons only matter in the app. (sms_reminders has no such column — reminders don't ask.)
+      ...(channel === 'app' && quickReplies ? { quick_replies: quickReplies } : {}),
     }
     if (errorMsg) row.error_message = errorMsg
     const { error } = await supabase.from('sms_messages').insert(row)

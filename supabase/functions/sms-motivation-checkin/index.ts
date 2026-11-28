@@ -26,6 +26,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { readinessReplies, type QuickReplySet } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
 
@@ -273,8 +274,8 @@ serve(async (req) => {
       return emptyTwiml()
     }
 
-    const send = (msg: string) =>
-      _sendSMS({ to: from, body: msg }, {
+    const send = (msg: string, quickReplies?: QuickReplySet) =>
+      _sendSMS({ to: from, body: msg, quickReplies }, {
         supabase,
         logTable: 'sms_messages',
         extra: { user_id: userId, user_name: userName, sent_by_type: 'system' },
@@ -389,7 +390,7 @@ serve(async (req) => {
       const reply = t('motivation_checkin_ruler', lang)
       context.messages.push({ role: 'assistant', content: reply })
       await supabase.from('sms_motivation_checkin_sessions').update({ step: 'awaiting_ruler', context }).eq('id', session.id)
-      await send(reply)
+      await send(reply, readinessReplies())
       return emptyTwiml()
     }
 
