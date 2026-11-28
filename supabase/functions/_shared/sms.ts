@@ -1,10 +1,14 @@
 /**
- * Shared Twilio SMS utility with retry logic
- * - Exponential backoff on 429 and network errors (1s, 2s, 4s)
+ * Shared outbound messaging utility.
+ * - Channel routing: users with profiles.messaging_channel = 'app' get an APNs push + an
+ *   in-app message (the sms_messages / sms_reminders row IS the in-app message) instead of
+ *   an SMS. No registered device, or every push fails → falls back to SMS so nothing is lost.
+ * - Twilio SMS with exponential backoff on 429 and network errors (1s, 2s, 4s)
  * - Optional logging to sms_messages or sms_reminders table
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
+import { sendApnsAlert, apnsConfigured, type ApnsEnvironment } from './apns.ts'
 
 /**
  * True when a coach has manually taken over the SMS conversation (admin_sms_hold_until
@@ -22,6 +26,10 @@ export function isAdminHoldActive(profile: { admin_sms_hold_until?: string | nul
 const TWILIO_ACCOUNT_SID = Deno.env.get('TWILIO_ACCOUNT_SID')
 const TWILIO_AUTH_TOKEN = Deno.env.get('TWILIO_AUTH_TOKEN')
 const TWILIO_PHONE_NUMBER = Deno.env.get('TWILIO_PHONE_NUMBER')
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+
+export type MessageChannel = 'sms' | 'app'
 
 export interface SMSPayload {
   to: string
@@ -30,6 +38,13 @@ export interface SMSPayload {
   accountSid?: string
   authToken?: string
   mediaUrl?: string
+  /**
+   * 'auto' (default): route by the recipient's profiles.messaging_channel.
+   * 'sms': always send by SMS — use for phone verification / OTP, which must reach the phone.
+   * Sends that override the Twilio account (accountSid/from, i.e. the lite challenge) are
+   * always SMS.
+   */
+  channel?: 'auto' | 'sms'
 }
 
 export interface SMSLogOptions {
@@ -43,15 +58,114 @@ export interface SMSResult {
   success: boolean
   sid?: string
   error?: string
+  /** Where the message actually went */
+  channel?: MessageChannel
 }
 
 /**
- * Send an SMS via Twilio with exponential backoff retry
+ * Send a message to a user: in-app (push) for app-channel users, otherwise SMS via Twilio
+ * with exponential backoff retry. Name kept as sendSMS so the ~22 existing callers don't change.
  */
 export async function sendSMS(
   payload: SMSPayload,
   logOptions?: SMSLogOptions,
   maxRetries = 3
+): Promise<SMSResult> {
+  if (payload.channel !== 'sms' && !payload.accountSid && !payload.from) {
+    try {
+      const appResult = await tryAppDelivery(payload, logOptions)
+      if (appResult) return appResult
+    } catch (err) {
+      // Routing must never block a message — fall through to SMS.
+      console.error('App delivery routing failed, falling back to SMS:', err)
+    }
+  }
+  return await sendViaTwilio(payload, logOptions, maxRetries)
+}
+
+/**
+ * Deliver to the user app if the recipient is on the 'app' channel and has a working device.
+ * Returns null whenever the message should go by SMS instead.
+ */
+async function tryAppDelivery(payload: SMSPayload, logOptions?: SMSLogOptions): Promise<SMSResult | null> {
+  if (!apnsConfigured()) return null
+  // deno-lint-ignore no-explicit-any -- callers pass clients created with different generics
+  const supabase: any = logOptions?.supabase ?? serviceClient()
+  if (!supabase) return null
+
+  // Resolve the recipient. Prefer the caller's user_id; else match by phone (same rule as
+  // twilio-webhook: prefer the non-lite profile when several share a phone).
+  const knownUserId = logOptions?.extra?.user_id as string | undefined
+  let profile: { id: string; messaging_channel: string | null } | null = null
+  if (knownUserId) {
+    const { data } = await supabase
+      .from('profiles').select('id, messaging_channel').eq('id', knownUserId).maybeSingle()
+    profile = data
+  } else {
+    const { data } = await supabase
+      .from('profiles').select('id, messaging_channel, challenge_type')
+      .eq('phone', payload.to).is('deleted_at', null)
+    profile = data?.find((p: any) => p.challenge_type !== 'lite') ?? data?.[0] ?? null
+  }
+  if (!profile || profile.messaging_channel !== 'app') return null
+
+  const { data: devices } = await supabase
+    .from('user_push_tokens').select('token, bundle_id, environment').eq('user_id', profile.id)
+  if (!devices?.length) {
+    console.log(`User ${profile.id} is on the app channel but has no registered device — sending SMS`)
+    return null
+  }
+
+  // Push first, log after: if every push fails we fall back to SMS and must not leave an
+  // orphan "app" row in the thread.
+  const results = await sendApnsAlert(
+    devices.map((d: any) => ({ token: d.token, bundleId: d.bundle_id, environment: d.environment as ApnsEnvironment })),
+    {
+      aps: {
+        alert: { title: 'Summit', body: truncate(payload.body, 180) },
+        sound: 'default',
+        'thread-id': 'summit-coach',
+      },
+      type: 'message',
+    },
+  )
+
+  const dead = results.filter((r) => r.invalidToken).map((r) => r.token)
+  if (dead.length) {
+    const { error } = await supabase.from('user_push_tokens').delete().in('token', dead)
+    if (error) console.error('Error pruning dead push tokens:', error)
+  }
+
+  if (!results.some((r) => r.ok)) {
+    console.log(`All pushes failed for user ${profile.id} — falling back to SMS`)
+    return null
+  }
+
+  // The logged row is what the app shows in the chat, so app messages are ALWAYS logged —
+  // to the caller's table when given, otherwise to sms_messages.
+  try {
+    if (logOptions) {
+      await logSMS(logOptions, payload.to, payload.body, null, 'sent', null, 'app')
+    } else {
+      await logSMS(
+        { supabase, logTable: 'sms_messages', extra: { user_id: profile.id, ...(payload.mediaUrl ? { media_url: payload.mediaUrl } : {}) } },
+        payload.to, payload.body, null, 'sent', null, 'app',
+      )
+    }
+  } catch (err) {
+    console.error('Error logging app message:', err)
+  }
+
+  return { success: true, channel: 'app' }
+}
+
+/**
+ * Send an SMS via Twilio with exponential backoff retry
+ */
+async function sendViaTwilio(
+  payload: SMSPayload,
+  logOptions: SMSLogOptions | undefined,
+  maxRetries: number,
 ): Promise<SMSResult> {
   const { to, body } = payload
   const sid = payload.accountSid || TWILIO_ACCOUNT_SID!
@@ -96,7 +210,7 @@ export async function sendSMS(
             console.error('Error logging outbound SMS:', err)
           }
         }
-        return { success: true, sid: data.sid }
+        return { success: true, sid: data.sid, channel: 'sms' }
       }
 
       // Rate limited — apply exponential backoff
@@ -148,7 +262,8 @@ async function logSMS(
   body: string,
   sid: string | null,
   status: string,
-  errorMsg: string | null
+  errorMsg: string | null,
+  channel: MessageChannel = 'sms'
 ): Promise<void> {
   const { supabase, logTable, extra = {} } = opts
 
@@ -161,6 +276,9 @@ async function logSMS(
       twilio_sid: sid,
       twilio_status: status,
       ...extra,
+      // Only written for app messages: SMS rows rely on the column default ('sms'), so SMS
+      // logging keeps working even if a function ships before the channel migration.
+      ...(channel === 'app' ? { channel } : {}),
     }
     if (errorMsg) row.error_message = errorMsg
     const { error } = await supabase.from('sms_messages').insert(row)
@@ -172,11 +290,25 @@ async function logSMS(
       status,
       twilio_sid: sid,
       ...extra,
+      // Only written for app messages: SMS rows rely on the column default ('sms'), so SMS
+      // logging keeps working even if a function ships before the channel migration.
+      ...(channel === 'app' ? { channel } : {}),
     }
     if (errorMsg) row.error_message = errorMsg
     const { error } = await supabase.from('sms_reminders').insert(row)
     if (error) console.error('Error logging to sms_reminders:', error)
   }
+}
+
+let _serviceClient: ReturnType<typeof createClient> | null = null
+function serviceClient(): ReturnType<typeof createClient> | null {
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null
+  _serviceClient ??= createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+  return _serviceClient
+}
+
+function truncate(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max - 1).trimEnd() + '…'
 }
 
 function sleep(ms: number): Promise<void> {

@@ -114,6 +114,7 @@ serve(async (req) => {
       to: phone,
       body: t('otp_code', profile.preferred_language || 'en', { code }),
       ...liteOverrides,
+      channel: 'sms', // OTP must reach the phone itself, never the app
     })
 
     if (!smsResult.success) {

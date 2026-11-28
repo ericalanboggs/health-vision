@@ -77,8 +77,18 @@ function detectCrisisLang(text: string): string | null {
   return null
 }
 
-async function sendCrisisSMS(to: string, lang: string): Promise<void> {
-  const result = await sendSMS({ to, body: CRISIS_RESPONSE[lang] || CRISIS_RESPONSE.en })
+async function sendCrisisSMS(
+  to: string,
+  lang: string,
+  // deno-lint-ignore no-explicit-any
+  log?: { supabase: any; userId: string; userName: string | null },
+): Promise<void> {
+  const result = await sendSMS(
+    { to, body: CRISIS_RESPONSE[lang] || CRISIS_RESPONSE.en },
+    log
+      ? { supabase: log.supabase, logTable: 'sms_messages', extra: { user_id: log.userId, user_name: log.userName, sent_by_type: 'system' } }
+      : undefined,
+  )
   if (!result.success) {
     console.error('Error sending crisis response SMS:', result.error)
   }
@@ -160,14 +170,25 @@ serve(async (req) => {
       messageSid: params.MessageSid,
     })
 
-    // Validate Twilio signature (optional in dev, required in prod)
-    const twilioSignature = req.headers.get('X-Twilio-Signature') || ''
-    const webhookUrl = `${SUPABASE_URL}/functions/v1/twilio-webhook`
+    // A message typed in the user app arrives from the `app-send-message` function (which
+    // authenticated the user) with the service-role key, instead of from Twilio. It then runs
+    // through exactly the same routing below; replies go back via sendSMS, which delivers
+    // in-app for app-channel users.
+    const bearer = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+    const isAppInbound =
+      req.headers.get('x-summit-channel') === 'app' &&
+      !!SUPABASE_SERVICE_ROLE_KEY && bearer === SUPABASE_SERVICE_ROLE_KEY
 
-    const isValid = await validateTwilioSignature(webhookUrl, params, twilioSignature)
-    if (!isValid) {
-      console.error('Invalid Twilio signature')
-      return new Response('Invalid signature', { status: 403 })
+    if (!isAppInbound) {
+      // Validate Twilio signature (optional in dev, required in prod)
+      const twilioSignature = req.headers.get('X-Twilio-Signature') || ''
+      const webhookUrl = `${SUPABASE_URL}/functions/v1/twilio-webhook`
+
+      const isValid = await validateTwilioSignature(webhookUrl, params, twilioSignature)
+      if (!isValid) {
+        console.error('Invalid Twilio signature')
+        return new Response('Invalid signature', { status: 403 })
+      }
     }
 
     // Extract message details
@@ -215,8 +236,9 @@ serve(async (req) => {
       phone: fromPhone,
       user_name: userName,
       body: messageBody,
-      twilio_sid: messageSid,
+      twilio_sid: isAppInbound ? null : messageSid,
       twilio_status: 'received',
+      ...(isAppInbound ? { channel: 'app' } : {}),
     })
 
     if (insertError) {
@@ -255,21 +277,9 @@ serve(async (req) => {
     if (crisisLang) {
       console.warn(`⚠️ CRISIS MESSAGE detected [${crisisLang}] from ${fromPhone}: "${messageBody.substring(0, 80)}"`)
 
-      // Log crisis event (in the language the resources were sent)
-      if (userId) {
-        await supabase.from('sms_messages').insert({
-          direction: 'outbound',
-          user_id: userId,
-          phone: fromPhone,
-          user_name: userName,
-          body: CRISIS_RESPONSE[crisisLang] || CRISIS_RESPONSE.en,
-          sent_by_type: 'system',
-          twilio_status: 'sent',
-        })
-      }
-
-      // Send crisis resources immediately, in the detected language
-      await sendCrisisSMS(fromPhone, crisisLang)
+      // Send crisis resources immediately, in the detected language. Logged through sendSMS
+      // (not a separate insert) so an app-channel user gets exactly one in-app copy.
+      await sendCrisisSMS(fromPhone, crisisLang, userId ? { supabase, userId, userName } : undefined)
 
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',

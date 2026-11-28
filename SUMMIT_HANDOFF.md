@@ -158,8 +158,8 @@ export const doSomething = async (params) => {
 
 ### Shared Utilities (`supabase/functions/_shared/`)
 
-**`sms.ts`** — Twilio SMS with exponential backoff retry (1s, 2s, 4s on 429)
-- `sendSMS(payload, logOptions?)` — returns `{ success, sid?, error? }`
+**`sms.ts`** — outbound messaging: channel routing + Twilio SMS with exponential backoff retry (1s, 2s, 4s on 429)
+- `sendSMS(payload, logOptions?)` — returns `{ success, sid?, error?, channel? }`. Despite the name it routes by channel: users on `profiles.messaging_channel = 'app'` get an APNs push + in-app message instead of an SMS (see §5 "App Messaging Channel"). `payload.channel: 'sms'` forces SMS (phone verification/OTP).
 - Supports `accountSid`, `authToken`, `from` overrides for multi-account Twilio
 - Optional logging to `sms_messages` or `sms_reminders` table
 
@@ -177,6 +177,8 @@ export const doSomething = async (params) => {
 - `parseDays(input)` → sorted `day_of_week[]` (0=Sun…6=Sat) or null; handles "weekdays", "weekends", "every day", "mon/wed/fri"
 - `parseTime(input)` → `"HH:MM:SS"` or null; handles "9am", "9:30pm", "noon", "17:00"
 - `formatDays` / `formatTime` — for confirmation copy. Used by `sms-manage-habits` and `habit-sms-response`'s deterministic list
+
+**`apns.ts`** — `sendApnsAlert(targets, payload)`: APNs push signed with the team `.p8` key; per-token bundle id (topic) and production/sandbox host. Reports dead tokens so callers can prune them.
 
 **`isAdminHoldActive(profile)`** (exported from `sms.ts`) — true when a coach has taken over (`admin_sms_hold_until` in the future). Every proactive/automated sender checks it; see §5 "Admin SMS Hold".
 
@@ -231,6 +233,8 @@ export const doSomething = async (params) => {
 | `export-coaching-brief` | Frontend POST (admin) | **YES** | Generates a session-ready coaching brief (Markdown) for a user. Gathers profile, vision, reflections, active habits, and merged SMS conversation; uses gpt-4o-mini to synthesize the brief + appends the full SMS transcript. Verifies admin JWT internally (returns sensitive data). Accepts `{userId}`, returns `{markdown, filename}`. Surfaced via the Summarize icon on the admin user detail page. |
 | `generate-motivation-batch` | Cron (weekly) + admin POST | **YES** | Builds a week of Motivation Mode content (video/article/quote) per `motivation_mode` user. Two-pass: plan an arc from the steering prompt → resolve real candidates (YouTube + Tavily) → LLM picks + frames the actual piece → link-verify. Inserts `pending_review`. Admin body `{userId, regenerate}`. See §7.6. |
 | `send-daily-motivation` | Cron (every 30 min) | **YES** | Sends the next approved Motivation Mode item at ~9:30am user-local (once/day guard) + the weekly readiness ruler on the user's `motivation_checkin_day`. See §7.6. |
+| `app-send-message` | User iOS app POST | NO (user JWT) | A message typed in the user app's Coach chat. Authenticates the user, rate-limits (20 / 5 min), then forwards to `twilio-webhook` as `From=<user phone>` with `x-summit-channel: app` + service-role bearer, so it runs the same routing as an SMS. Requires `messaging_channel = 'app'`. See §5 "App Messaging Channel". |
+| `app-register-device` | User iOS app POST | NO (user JWT) | Registers/unregisters the user app's APNs token (`user_push_tokens`); `channel: 'app'\|'sms'` switches the user's messaging channel (`'app'` also sets `sms_opt_in = true`, the consent flag every sender requires). |
 | `sms-motivation-checkin` | Internal (from twilio-webhook) | **YES** | Multi-turn weekly readiness check-in (1–10 ruler → feedback → handoff). At readiness ≥7 twice (or early hand-raise) clears `motivation_mode` and hands off to `sms-add-habit`. See §7.6. |
 
 ### SMS Flow
@@ -490,6 +494,31 @@ Routing & gotchas:
 - A bare **YES** confirming an action defers past the opt-in handler in `twilio-webhook` when the user has an active session (else it was hijacked into the subscribe flow when `sms_opt_in=false`).
 - v1 confirmation copy is **English-only** (the extractor still understands es/pt input); i18n is a known follow-up.
 - Files: `sms-manage-habits/index.ts`, `_shared/scheduleParse.ts`, migration `20260818_create_manage_habit_sessions.sql`, wiring in `habit-sms-response`, opt-in defer in `twilio-webhook`.
+
+### App Messaging Channel (added 2026-11-28)
+
+Users of the native **user** iOS app (in design; coach app is separate) receive Summit's messages
+in-app instead of by SMS — free push instead of paid Twilio, and works for users abroad.
+
+- **Switch:** `profiles.messaging_channel` (`'sms'` default | `'app'`), set by the app via
+  `app-register-device`. Nothing changes for SMS users.
+- **Outbound:** every sender already calls `sendSMS()`; it looks up the recipient's channel. For
+  `'app'` it pushes to each `user_push_tokens` device and logs the row with `channel = 'app'` — **that
+  logged row IS the in-app message** (app reads `sms_messages` + `sms_reminders` like the admin feed).
+  No device, or every push fails → falls back to SMS. Dead tokens (410 / BadDeviceToken) are deleted.
+  App messages are always logged (to `sms_messages` if the caller passed no `logOptions`).
+- **Always SMS:** `payload.channel: 'sms'` (phone verification OTP + opt-in confirmation) and any
+  send overriding the Twilio account (lite challenge).
+- **Inbound:** `app-send-message` → `twilio-webhook` (signature check skipped only for
+  `x-summit-channel: app` + service-role bearer) → identical routing to SMS (crisis, keywords,
+  reflection, ADD, BACKUP, motivation, habit-sms-response). Inbound row logged with `channel = 'app'`;
+  coach app is notified as usual.
+- **Visibility:** users can read their own `sms_messages` rows **except** `twilio_status = 'internal'`
+  (e.g. `[COACH FLAG]` escalation notes) — RLS in `20261128_app_messaging_channel.sql`.
+- **Deploy gotcha:** each function bundles its own copy of `_shared/sms.ts`, so a sender only routes
+  to the app after it's **redeployed**. Apply the migration before redeploying senders.
+- **Known v1 gaps:** copy is SMS-flavoured ("Reply Y or N", "Text ADD"); STOP from the app sets
+  `sms_opt_in = false`, which stops app messages too (intended: it's the messaging consent flag).
 
 ### AI Coaching System
 

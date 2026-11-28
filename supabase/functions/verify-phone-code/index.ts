@@ -143,7 +143,7 @@ serve(async (req) => {
         ? { from: TWILIO_PHONE_NUMBER_LITE, accountSid: TWILIO_ACCOUNT_SID_LITE!, authToken: TWILIO_AUTH_TOKEN_LITE! }
         : {}
       const confirmResult = await sendSMS(
-        { to: profile.phone, body: confirmBody, ...twilioOpts },
+        { to: profile.phone, body: confirmBody, ...twilioOpts, channel: 'sms' },
         {
           supabase,
           logTable: 'sms_messages',
@@ -158,7 +158,7 @@ serve(async (req) => {
         // Brief delay so messages arrive in order
         await new Promise(resolve => setTimeout(resolve, 3000))
         await sendSMS(
-          { to: profile.phone, body: followupBody, mediaUrl: 'https://go.summithealth.app/summit-social.png', ...twilioOpts },
+          { to: profile.phone, body: followupBody, mediaUrl: 'https://go.summithealth.app/summit-social.png', ...twilioOpts, channel: 'sms' },
           {
             supabase,
             logTable: 'sms_messages',
