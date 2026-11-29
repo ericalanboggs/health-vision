@@ -9,7 +9,7 @@
  * Only used for app-channel delivery; SMS users get the plain text, which already says how to reply.
  */
 
-export type QuickReplyKind = 'track_yes_no' | 'confidence_5' | 'confirm' | 'readiness_10'
+export type QuickReplyKind = 'track_yes_no' | 'track_count' | 'confidence_5' | 'confirm' | 'readiness_10'
 
 export interface QuickReply {
   label: string
@@ -43,6 +43,22 @@ function scale(from: number, to: number): QuickReply[] {
 export function trackYesNoReplies(lang?: string | null): QuickReplySet {
   const l = labelsFor(lang)
   return { kind: 'track_yes_no', options: [{ label: l.done, value: 'Y' }, { label: l.notToday, value: 'N' }] }
+}
+
+/**
+ * Counted habit check-in ("How many glasses today?"). In the chat: the target as a one-tap
+ * answer when there is one, plus "Not today". On the lock screen the app's SUMMIT_TRACK_COUNT
+ * category offers a typed amount and "Not today" (buttons there can't carry per-habit values).
+ */
+export function trackCountReplies(lang?: string | null, target?: number | null, unit?: string | null): QuickReplySet {
+  const l = labelsFor(lang)
+  const options: QuickReply[] = []
+  if (target && target > 0) {
+    const n = Number.isInteger(target) ? String(target) : String(Number(target.toFixed(2)))
+    options.push({ label: unit ? `${n} ${unit}` : n, value: n })
+  }
+  options.push({ label: l.notToday, value: 'N' })
+  return { kind: 'track_count', options }
 }
 
 /** Monday 1–5 confidence check. */

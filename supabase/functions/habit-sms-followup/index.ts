@@ -1,7 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
-import { trackYesNoReplies } from '../_shared/quick_replies.ts'
+import { trackYesNoReplies, trackCountReplies } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -411,8 +411,9 @@ serve(async (req) => {
         {
           to: profile.phone,
           body: message,
-          // Counted habits get a number typed in, so buttons only for yes/no.
-          ...(trackingConfig.tracking_type === 'boolean' ? { quickReplies: trackYesNoReplies(profile.preferred_language) } : {}),
+          quickReplies: trackingConfig.tracking_type === 'boolean'
+            ? trackYesNoReplies(profile.preferred_language)
+            : trackCountReplies(profile.preferred_language, trackingConfig.metric_target, trackingConfig.metric_unit),
         },
         {
           supabase,
