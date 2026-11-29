@@ -130,8 +130,7 @@ Respond with ONLY the SMS message text — no JSON, no formatting.${languageDire
  * Parse the full reflection conversation into structured fields
  */
 async function parseReflection(
-  context: SessionContext,
-  userContextPrompt?: string
+  context: SessionContext
 ): Promise<{ went_well: string; friction: string; adjustment: string }> {
   const conversationHistory = context.messages
     .map(m => `${m.role === 'assistant' ? 'Summit' : 'User'}: ${m.content}`)
@@ -146,13 +145,12 @@ Respond with JSON only:
   "adjustment": "What the user wants to adjust or try next week (1-3 sentences)"
 }
 
-If a field wasn't discussed or the user was vague, write a brief summary based on what they did say. Never leave a field empty — at minimum write "Not discussed" but try to infer from context.`
+Use ONLY what the user wrote in this conversation. Never add goals, habits, wins or plans they didn't mention here — not from the coach's messages, not from anything you assume about them. Stay close to their own words.
+If the user didn't cover a field, return an empty string for it. An empty field is correct; a guessed one is wrong.`
 
-  const backgroundBlock = userContextPrompt
-    ? `\nUSER BACKGROUND:\n${userContextPrompt}\n`
-    : ''
-
-  const userPrompt = `${backgroundBlock}Opener context: ${context.opener_message}\n\nConversation:\n${conversationHistory}`
+  // Deliberately no user background (vision, past reflections, old messages): the summary is
+  // saved as the user's own words, and background details were leaking in as if they'd said them.
+  const userPrompt = `Conversation:\n${conversationHistory}`
 
   try {
     const content = await callOpenAI(systemPrompt, userPrompt, 0.3, 500)
@@ -187,14 +185,15 @@ async function generateWrapUp(
   const systemPrompt = `You are Summit, a warm health habit coach wrapping up a weekly SMS reflection. Write a closing message that:
 1. Briefly acknowledges what the user shared (1 line)
 2. Mentions that their weekly guides/resources will connect to what they want to work on
-3. Ends with encouragement for the week ahead — tie it back to their vision if natural
+3. Ends with encouragement for the week ahead
+Only reference things the user actually said in the reflection below. Never bring in goals, habits or plans they didn't mention (no "early wake-up" unless they said it). The background is for tone only, not for content.
 Keep it under 280 characters (SMS). Conversational, not clinical. One emoji max if natural.
 
 Respond with ONLY the SMS message text.${languageDirective(lang)}`
 
-  const userPrompt = `${backgroundBlock}What went well: ${parsedReflection.went_well}
-What was hard: ${parsedReflection.friction}
-What they want to adjust: ${parsedReflection.adjustment}`
+  const userPrompt = `${backgroundBlock}What went well: ${parsedReflection.went_well || '(not discussed)'}
+What was hard: ${parsedReflection.friction || '(not discussed)'}
+What they want to adjust: ${parsedReflection.adjustment || '(not discussed)'}`
 
   try {
     const reply = await callOpenAI(systemPrompt, userPrompt, 0.7, 200)
@@ -334,7 +333,7 @@ serve(async (req) => {
     console.log(`Wrapping up reflection for user ${profile.id}`)
 
     // Parse the full conversation into structured fields
-    const parsedReflection = await parseReflection(context, userContextPrompt)
+    const parsedReflection = await parseReflection(context)
     console.log('Parsed reflection:', JSON.stringify(parsedReflection))
 
     // Upsert to weekly_reflections (handles both new and overwrite of web submission)

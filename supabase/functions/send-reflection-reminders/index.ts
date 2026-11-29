@@ -191,8 +191,8 @@ function safeOpener(firstName: string, habits: HabitSummary[]): string {
       : ''
     return `Hey ${firstName}! Solid week — ${top.completed_count}/${top.scheduled_count} on ${top.habit_name}.${untrackedNote} How'd the week feel?`
   }
-  const habitList = habits.map(h => h.habit_name).join(', ')
-  return `Hey ${firstName}! Nice job staying with ${habitList || 'your habits'} this week. How did it go?`
+  // Nothing tracked: no data to praise, and long habit names strung together read badly.
+  return `Hey ${firstName}! Time to look back on the week. How did your habits go?`
 }
 
 async function generateOpener(
