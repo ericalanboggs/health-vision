@@ -336,15 +336,23 @@ serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
+    // On demand: a signed-in user's JWT (the iOS app's "Reflect with Summit") starts a
+    // reflection for that user only, any day. The cron calls with a non-user key, so getUser
+    // finds no user and the weekly batch runs as before. This also means a user token can no
+    // longer trigger the whole batch.
+    const callerJwt = authHeader.replace(/^Bearer\s+/i, '')
+    const { data: callerData } = await supabase.auth.getUser(callerJwt).catch(() => ({ data: { user: null } }))
+    const onDemandUserId: string | null = callerData?.user?.id ?? null
+
     const now = new Date()
     const currentDayOfWeek = now.getDay()
     const currentWeekNumber = getCurrentWeekNumber()
 
-    console.log(`Running reflection reminder check at ${now.toISOString()}`)
+    console.log(`Running reflection reminder check at ${now.toISOString()}${onDemandUserId ? ` (on demand for ${onDemandUserId})` : ''}`)
     console.log(`Day: ${currentDayOfWeek}, Week: ${currentWeekNumber}`)
 
-    // Only run on Sundays
-    if (currentDayOfWeek !== 0) {
+    // Only run on Sundays (the batch); on-demand runs any day
+    if (!onDemandUserId && currentDayOfWeek !== 0) {
       return new Response(
         JSON.stringify({ message: 'Not Sunday, skipping reflection reminders' }),
         { headers: { 'Content-Type': 'application/json' } }
@@ -352,12 +360,14 @@ serve(async (req) => {
     }
 
     // Get all users with SMS consent + active subscription
-    const { data: profiles, error: profilesError } = await supabase
+    let profilesQuery = supabase
       .from('profiles')
       .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until')
       .eq('sms_opt_in', true)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
+    if (onDemandUserId) profilesQuery = profilesQuery.eq('id', onDemandUserId)
+    const { data: profiles, error: profilesError } = await profilesQuery
 
     if (profilesError) {
       console.error('Error fetching profiles:', profilesError)
@@ -381,7 +391,8 @@ serve(async (req) => {
       if (!(p.subscription_status === 'active' ||
         (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()))) return false
       // Skip users who signed up Fri/Sat/Sun — they haven't had a full week yet
-      if (p.created_at && new Date(p.created_at) >= fridayCutoff) {
+      // (batch only: someone who asks to reflect gets to)
+      if (!onDemandUserId && p.created_at && new Date(p.created_at) >= fridayCutoff) {
         console.log(`Skipping user ${p.id} — signed up ${p.created_at}, too new for reflection`)
         return false
       }
@@ -430,9 +441,11 @@ serve(async (req) => {
         continue
       }
 
-      // Skip if already has an active reflection session
+      // Skip if already has an active reflection session (on demand: the opener is already
+      // in their chat, waiting for a reply)
       if (activeSessionUserIds.has(profile.id)) {
         console.log(`Skipping user ${profile.id} — active reflection session exists`)
+        results.push({ userId: profile.id, status: 'active_session' })
         continue
       }
 
@@ -441,7 +454,8 @@ serve(async (req) => {
       const timezone = profile.timezone || 'America/Chicago'
 
       // Handle already-reflected users — send acknowledgment, no session
-      if (completedUserIds.has(profile.id)) {
+      // (on demand they asked to reflect again, so start a fresh one; the save overwrites)
+      if (!onDemandUserId && completedUserIds.has(profile.id)) {
         console.log(`User ${profile.id} already reflected this week — sending acknowledgment`)
         await sendSMS(
           profile.phone,
