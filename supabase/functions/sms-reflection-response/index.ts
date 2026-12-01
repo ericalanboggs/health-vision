@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { forbidden, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 import { loadUserContext, formatContextForPrompt } from '../_shared/user_context.ts'
 import { SUMMIT_LINKS } from '../_shared/summit_links.ts'
 import { coachKnowledgeBlock, languageDirective } from '../_shared/coach_knowledge.ts'
@@ -224,6 +225,9 @@ serve(async (req) => {
     })
   }
 
+  // Service-role code acting for a user: only our own functions may call it.
+  if (!isInternalCall(req)) return forbidden()
+
   try {
     const formData = await req.formData()
     const from = formData.get('From')?.toString() || ''
@@ -242,14 +246,9 @@ serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
-    // Look up user by phone
-    const { data: profiles, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('phone', from)
-      .is('deleted_at', null)
+    const profile = await resolveInboundProfile(supabase, req, from)
 
-    if (profileError || !profiles || profiles.length === 0) {
+    if (!profile) {
       console.log(`No user found for phone ${from}`)
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
@@ -257,8 +256,6 @@ serve(async (req) => {
       )
     }
 
-    // Prefer non-lite user (matches twilio-webhook pattern)
-    const profile = profiles.find(p => p.challenge_type !== 'lite') || profiles[0]
     const firstName = profile.first_name || 'there'
     const userName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || null
 

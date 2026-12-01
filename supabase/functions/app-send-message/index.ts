@@ -4,7 +4,8 @@
  * POST { body: string }
  *
  * Authenticates the user, then hands the message to twilio-webhook in the same form-encoded
- * shape Twilio uses (From = the user's phone), flagged `x-summit-channel: app`. From there it
+ * shape Twilio uses (From = the user's phone), flagged `x-summit-channel: app` and carrying the
+ * verified user id, which (not the phone) decides whose account it acts on. From there it
  * runs through the exact same routing as a text — crisis check, keywords, reflection, ADD,
  * BACKUP, motivation check-in, habit-sms-response — and every reply goes out via sendSMS,
  * which delivers in-app for app-channel users. twilio-webhook logs the inbound row
@@ -17,6 +18,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
+import { forwardHeaders } from '../_shared/inbound.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -46,7 +48,7 @@ Deno.serve(async (req) => {
       .eq('id', user.id)
       .maybeSingle()
     if (!profile || profile.deleted_at) return json({ error: 'Profile not found' }, 404)
-    // Phone is the conversation key across every message function.
+    // Message rows still need a phone. It no longer decides whose account is used.
     if (!profile.phone) return json({ error: 'Add a phone number to your profile to message Summit' }, 409)
     // Replies route by channel; on 'sms' they'd go to the phone, not back into the app.
     if (profile.messaging_channel !== 'app') return json({ error: 'In-app messaging is not turned on' }, 409)
@@ -71,8 +73,7 @@ Deno.serve(async (req) => {
     const res = await fetch(`${SUPABASE_URL}/functions/v1/twilio-webhook`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        ...forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, user.id),
         'x-summit-channel': 'app',
       },
       body: form.toString(),

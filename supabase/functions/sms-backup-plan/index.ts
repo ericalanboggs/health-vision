@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { forbidden, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -351,6 +352,9 @@ serve(async (req) => {
     })
   }
 
+  // Service-role code acting for a user: only our own functions may call it.
+  if (!isInternalCall(req)) return forbidden()
+
   try {
     const formData = await req.formData()
     const from = formData.get('From')?.toString() || ''
@@ -369,14 +373,9 @@ serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
-    // Look up user
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('phone', from)
-      .maybeSingle()
+    const profile = await resolveInboundProfile(supabase, req, from)
 
-    if (profileError || !profile) {
+    if (!profile) {
       console.log(`No user found for phone ${from}`)
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',

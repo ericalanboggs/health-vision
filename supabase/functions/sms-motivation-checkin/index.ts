@@ -26,6 +26,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { forbidden, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 import { readinessReplies, type QuickReplySet } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
@@ -242,6 +243,9 @@ function emptyTwiml() {
 serve(async (req) => {
   if (req.method === 'OPTIONS') return emptyTwiml()
 
+  // Service-role code acting for a user: only our own functions may call it.
+  if (!isInternalCall(req)) return forbidden()
+
   try {
     const formData = await req.formData()
     const from = formData.get('From')?.toString() || ''
@@ -250,14 +254,8 @@ serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
-    const { data: profiles } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('phone', from)
-      .is('deleted_at', null)
-    if (!profiles || profiles.length === 0) return emptyTwiml()
-
-    const profile = profiles.find((p: any) => p.challenge_type !== 'lite') || profiles[0]
+    const profile = await resolveInboundProfile(supabase, req, from)
+    if (!profile) return emptyTwiml()
     const userId = profile.id
     const firstName = profile.first_name || 'there'
     const lang = profile.preferred_language || 'en'

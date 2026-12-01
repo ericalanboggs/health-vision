@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { forbidden, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 import { loadUserContext, formatContextForPrompt } from '../_shared/user_context.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -148,6 +149,9 @@ serve(async (req) => {
     })
   }
 
+  // Service-role code acting for a user: only our own functions may call it.
+  if (!isInternalCall(req)) return forbidden()
+
   try {
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -162,20 +166,12 @@ serve(async (req) => {
     console.log(`From: ${from}`)
     console.log(`Body: "${body}"`)
 
-    // Look up user by phone
-    const { data: profiles } = await supabase
-      .from('profiles')
-      .select('id, first_name, timezone')
-      .eq('phone', from)
-      .is('deleted_at', null)
-
-    if (!profiles || profiles.length === 0) {
+    const profile = await resolveInboundProfile(supabase, req, from)
+    if (!profile) {
       console.log('No user found for phone:', from)
       return emptyTwiml()
     }
 
-    // Prefer non-lite user if multiple profiles share the phone
-    const profile = profiles.find((p: any) => p.challenge_type !== 'lite') || profiles[0]
     const userId = profile.id
     const firstName = profile.first_name || 'there'
     const timezone = profile.timezone || 'America/Chicago'

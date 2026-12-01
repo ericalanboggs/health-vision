@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS } from '../_shared/sms.ts'
+import { forbidden, forwardHeaders, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 import { sendEmail } from '../_shared/resend.ts'
 import { loadUserContext, formatContextForPrompt } from '../_shared/user_context.ts'
 import { SUMMIT_LINKS } from '../_shared/summit_links.ts'
@@ -205,11 +206,11 @@ function isManageHabitsIntent(body: string): boolean {
 }
 
 /** Forward the inbound SMS to another handler function (same From/Body form shape). */
-async function forwardToFunction(fnName: string, from: string, body: string): Promise<void> {
+async function forwardToFunction(fnName: string, userId: string, from: string, body: string): Promise<void> {
   try {
     const res = await fetch(`${SUPABASE_URL}/functions/v1/${fnName}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` },
+      headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
       body: new URLSearchParams({ From: from, Body: body }).toString(),
     })
     console.log(`${fnName} status: ${res.status}`)
@@ -916,6 +917,9 @@ serve(async (req) => {
     })
   }
 
+  // Service-role code acting for a user: only our own functions may call it.
+  if (!isInternalCall(req)) return forbidden()
+
   try {
     // Twilio sends webhooks as form data
     const formData = await req.formData()
@@ -940,18 +944,10 @@ serve(async (req) => {
     // Get MessageSid for logging
     const messageSid = formData.get('MessageSid')?.toString() || null
 
-    // Find user by phone number (prefer non-lite user if multiple profiles share a phone)
-    const { data: matchedProfiles, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('phone', from)
-      .is('deleted_at', null)
+    // The account twilio-webhook resolved (see _shared/inbound.ts)
+    const profile = await resolveInboundProfile(supabase, req, from)
 
-    const profile = matchedProfiles && matchedProfiles.length > 0
-      ? matchedProfiles.find(p => p.challenge_type !== 'lite') || matchedProfiles[0]
-      : null
-
-    if (profileError || !profile) {
+    if (!profile) {
       console.log(`❌ No user found for phone ${from}`)
       // Inbound message already logged by twilio-webhook
       return new Response(
@@ -1020,10 +1016,7 @@ serve(async (req) => {
         const backupUrl = `${SUPABASE_URL}/functions/v1/sms-backup-plan`
         const backupRes = await fetch(backupUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, profile.id),
           body: new URLSearchParams({ From: from, Body: body }).toString(),
         })
         console.log(`sms-backup-plan status: ${backupRes.status}`)
@@ -1057,10 +1050,7 @@ serve(async (req) => {
         const addHabitUrl = `${SUPABASE_URL}/functions/v1/sms-add-habit`
         const addHabitRes = await fetch(addHabitUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, profile.id),
           body: new URLSearchParams({ From: from, Body: body }).toString(),
         })
         console.log(`sms-add-habit status: ${addHabitRes.status}`)
@@ -1085,7 +1075,7 @@ serve(async (req) => {
 
     if (manageSession) {
       console.log(`Routing to sms-manage-habits (active confirm session) for user ${profile.id}`)
-      await forwardToFunction('sms-manage-habits', from, body)
+      await forwardToFunction('sms-manage-habits', profile.id, from, body)
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
         { headers: { 'Content-Type': 'text/xml' } }
@@ -1107,10 +1097,7 @@ serve(async (req) => {
         const reflectionUrl = `${SUPABASE_URL}/functions/v1/sms-reflection-response`
         const reflectionRes = await fetch(reflectionUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, profile.id),
           body: new URLSearchParams({ From: from, Body: body }).toString(),
         })
         console.log(`sms-reflection-response status: ${reflectionRes.status}`)
@@ -1164,7 +1151,7 @@ serve(async (req) => {
     // ============================================
     if (isManageHabitsIntent(body)) {
       console.log(`Routing to sms-manage-habits (management intent) for user ${profile.id}`)
-      await forwardToFunction('sms-manage-habits', from, body)
+      await forwardToFunction('sms-manage-habits', profile.id, from, body)
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
         { headers: { 'Content-Type': 'text/xml' } }

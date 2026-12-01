@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { crypto } from 'https://deno.land/std@0.168.0/crypto/mod.ts'
 import { sendSMS } from '../_shared/sms.ts'
+import { forwardHeaders, INBOUND_USER_HEADER, isInternalCall, resolveInboundProfile } from '../_shared/inbound.ts'
 import { t } from '../_shared/i18n.ts'
 
 const TWILIO_AUTH_TOKEN = Deno.env.get('TWILIO_AUTH_TOKEN')
@@ -104,8 +105,8 @@ async function validateTwilioSignature(
   signature: string
 ): Promise<boolean> {
   if (!TWILIO_AUTH_TOKEN) {
-    console.warn('TWILIO_AUTH_TOKEN not set - skipping signature validation')
-    return true // Allow in development
+    console.error('TWILIO_AUTH_TOKEN not set - rejecting inbound SMS')
+    return false // Never accept a text we can't verify
   }
 
   // Build the string to sign: URL + sorted params
@@ -174,13 +175,10 @@ serve(async (req) => {
     // authenticated the user) with the service-role key, instead of from Twilio. It then runs
     // through exactly the same routing below; replies go back via sendSMS, which delivers
     // in-app for app-channel users.
-    const bearer = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
-    const isAppInbound =
-      req.headers.get('x-summit-channel') === 'app' &&
-      !!SUPABASE_SERVICE_ROLE_KEY && bearer === SUPABASE_SERVICE_ROLE_KEY
+    const isAppInbound = req.headers.get('x-summit-channel') === 'app' && isInternalCall(req)
 
     if (!isAppInbound) {
-      // Validate Twilio signature (optional in dev, required in prod)
+      // Validate Twilio signature
       const twilioSignature = req.headers.get('X-Twilio-Signature') || ''
       const webhookUrl = `${SUPABASE_URL}/functions/v1/twilio-webhook`
 
@@ -208,21 +206,15 @@ serve(async (req) => {
     // Initialize Supabase client with service role
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
-    // Look up user by phone number (prefer non-lite user if multiple profiles share a phone)
-    const { data: profiles, error: profileError } = await supabase
-      .from('profiles')
-      .select('id, first_name, last_name, challenge_type, preferred_language')
-      .eq('phone', fromPhone)
-      .is('deleted_at', null)
-
-    if (profileError) {
-      console.error('Error looking up user by phone:', profileError)
+    // App messages: the account app-send-message authenticated, never a phone match.
+    // SMS: match by phone, ignoring the user-id header, which only our own functions may set.
+    if (isAppInbound && !req.headers.get(INBOUND_USER_HEADER)) {
+      console.error('App message without a user id')
+      return new Response('Missing user', { status: 400 })
     }
-
-    // If multiple profiles match, prefer the Summit (non-lite) user
-    const profile = profiles && profiles.length > 0
-      ? profiles.find(p => p.challenge_type !== 'lite') || profiles[0]
-      : null
+    const lookupReq = isAppInbound ? req : new Request(req.url)
+    const profile = await resolveInboundProfile(supabase, lookupReq, fromPhone)
+    if (isAppInbound && !profile) return new Response('Unknown user', { status: 404 })
 
     const userId = profile?.id || null
     const userName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : null
@@ -299,13 +291,12 @@ serve(async (req) => {
       console.log(`User ${fromPhone} requested opt-out via SMS`)
       // Twilio handles the opt-out automatically
       // Optionally update the user's sms_opt_in to false
-      if (userId) {
-        await supabase
-          .from('profiles')
-          .update({ sms_opt_in: false })
-          .eq('id', userId)
-        console.log(`Updated user ${userId} sms_opt_in to false`)
-      }
+      // Applies to every account with this number, even if we can't tell which one sent it.
+      const { error: optOutError } = await supabase
+        .from('profiles')
+        .update({ sms_opt_in: false })
+        .eq('phone', fromPhone)
+      if (optOutError) console.error('Error recording SMS opt-out:', optOutError)
     }
 
     if (smsKeyword === 'HELP') {
@@ -407,7 +398,10 @@ serve(async (req) => {
 
             if (archiveError) {
               console.error('Error archiving challenge habits:', archiveError)
-              await sendSMS({ to: fromPhone, body: 'Something went wrong archiving your habits. Please try again later.' })
+              await sendSMS(
+                { to: fromPhone, body: 'Something went wrong archiving your habits. Please try again later.' },
+                { supabase, logTable: 'sms_messages', extra: { user_id: userId, sent_by_type: 'system' } }
+              )
             } else {
               const habitNames = [...new Set(challengeHabits.map(h => h.habit_name))]
               console.log(`Archived ${habitNames.length} challenge habits for user ${userId}`)
@@ -435,10 +429,7 @@ serve(async (req) => {
         const backupUrl = `${SUPABASE_URL}/functions/v1/sms-backup-plan`
         const backupRes = await fetch(backupUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
           body: bodyText,
         })
         console.log(`sms-backup-plan status: ${backupRes.status}`)
@@ -459,10 +450,7 @@ serve(async (req) => {
         const addHabitUrl = `${SUPABASE_URL}/functions/v1/sms-add-habit`
         const addHabitRes = await fetch(addHabitUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
           body: bodyText,
         })
         console.log(`sms-add-habit status: ${addHabitRes.status}`)
@@ -492,10 +480,7 @@ serve(async (req) => {
           const reflectionUrl = `${SUPABASE_URL}/functions/v1/sms-reflection-response`
           const reflectionRes = await fetch(reflectionUrl, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-            },
+            headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
             body: bodyText,
           })
           console.log(`sms-reflection-response status: ${reflectionRes.status}`)
@@ -538,10 +523,7 @@ serve(async (req) => {
           const motUrl = `${SUPABASE_URL}/functions/v1/sms-motivation-checkin`
           const motRes = await fetch(motUrl, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-            },
+            headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
             body: bodyText,
           })
           console.log(`sms-motivation-checkin status: ${motRes.status}`)
@@ -563,10 +545,7 @@ serve(async (req) => {
         const responseUrl = `${SUPABASE_URL}/functions/v1/habit-sms-response`
         const forwardRes = await fetch(responseUrl, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-          },
+          headers: forwardHeaders(SUPABASE_SERVICE_ROLE_KEY, userId),
           body: bodyText,
         })
         console.log(`habit-sms-response status: ${forwardRes.status}`)

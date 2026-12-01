@@ -12,8 +12,9 @@
  *      If Stripe fails, stop and return 502: nothing has been deleted yet.
  *   2. Delete rows that do NOT cascade from auth.users:
  *        - weekly_habits (no FK to auth.users in the migrations)
- *        - sms_messages (FK is ON DELETE SET NULL, which would keep message bodies; also matched
- *          by phone so unmatched inbound texts from this number go too)
+ *        - sms_messages (FK is ON DELETE SET NULL, which would keep message bodies). By user id
+ *          only: profiles.phone can be edited and isn't unique, so deleting by phone could
+ *          erase someone else's messages. Unmatched texts need a manual cleanup.
  *        - lite_challenge_sms_log (no FK)
  *   3. auth.admin.deleteUser → cascades profiles and every other user_id table.
  *
@@ -42,7 +43,7 @@ Deno.serve(async (req) => {
 
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
-    .select('phone, stripe_customer_id')
+    .select('stripe_customer_id')
     .eq('id', userId)
     .maybeSingle()
   if (profileError) {
@@ -77,9 +78,6 @@ Deno.serve(async (req) => {
     ['sms_messages', () => supabase.from('sms_messages').delete().eq('user_id', userId)],
     ['lite_challenge_sms_log', () => supabase.from('lite_challenge_sms_log').delete().eq('user_id', userId)],
   ]
-  if (profile?.phone) {
-    cleanups.push(['sms_messages(phone)', () => supabase.from('sms_messages').delete().eq('phone', profile.phone)])
-  }
   for (const [name, run] of cleanups) {
     const { error } = await run()
     if (error) {

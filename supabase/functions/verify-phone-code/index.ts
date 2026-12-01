@@ -56,17 +56,10 @@ serve(async (req) => {
     // Service role client for DB operations
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
-    // Check for matching, unexpired, unused verification code
-    const { data: verification, error: verifyError } = await supabase
-      .from('phone_verifications')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('code', code)
-      .gt('expires_at', new Date().toISOString())
-      .is('verified_at', null)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    // One locked step in the database: newest code only, limited tries, and the code must be
+    // for the number on the profile now (20261130120000_protect_phone_verification.sql).
+    const { data: result, error: verifyError } = await supabase
+      .rpc('verify_phone_code', { p_user_id: user.id, p_code: String(code).trim() })
 
     if (verifyError) {
       console.error('Error checking verification code:', verifyError)
@@ -76,52 +69,15 @@ serve(async (req) => {
       )
     }
 
-    if (!verification) {
-      // Check if there's an expired code to give a better error message
-      const { data: expired } = await supabase
-        .from('phone_verifications')
-        .select('id')
-        .eq('user_id', user.id)
-        .eq('code', code)
-        .lte('expires_at', new Date().toISOString())
-        .is('verified_at', null)
-        .limit(1)
-        .maybeSingle()
-
-      if (expired) {
-        return new Response(
-          JSON.stringify({ error: 'Code has expired. Please request a new one.' }),
-          { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
-        )
-      }
-
+    if (result !== 'ok') {
+      const message = result === 'expired'
+        ? 'Code has expired. Please request a new one.'
+        : result === 'too_many_attempts'
+          ? 'Too many incorrect tries. Please request a new code.'
+          : 'Invalid verification code.'
       return new Response(
-        JSON.stringify({ error: 'Invalid verification code.' }),
+        JSON.stringify({ error: message }),
         { status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
-      )
-    }
-
-    // Mark verification as used
-    const { error: updateVerifyError } = await supabase
-      .from('phone_verifications')
-      .update({ verified_at: new Date().toISOString() })
-      .eq('id', verification.id)
-
-    if (updateVerifyError) {
-      console.error('Error marking verification as used:', updateVerifyError)
-    }
-
-    // Update profile: mark phone as verified
-    const { error: updateProfileError } = await supabase
-      .from('profiles')
-      .update({ phone_verified: true })
-      .eq('id', user.id)
-
-    if (updateProfileError) {
-      console.error('Error updating profile phone_verified:', updateProfileError)
-      return new Response(
-        JSON.stringify({ error: 'Failed to update profile' }),
-        { status: 500, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }
       )
     }
 
