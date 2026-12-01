@@ -394,13 +394,17 @@ The shared `_shared/sms.ts` accepts optional `accountSid`, `authToken`, `from` o
 
 ### Habit Followup System
 
-`habit-sms-followup` runs every 15 minutes via cron:
-1. Get all users with `tracking_followup_time` matching current window
-2. Get today's habits with tracking enabled
-3. Skip habits already logged today
-4. **If any habit has a pending followup (sent but unanswered) → skip entire user**
-5. Send followup for the **first** unasked habit only
-6. Wait for reply → `habit-sms-response` logs entry → next cron cycle sends next habit
+`habit-sms-followup` runs every 15 minutes via cron. Rules shared with `habit-sms-response` live in `_shared/followup.ts`.
+
+**When:** `tracking_followup_time`, or today's last habit with check-ins on if that's later (a habit can't push it past 11pm). Never early; it can go out for 30 minutes, which allows one retry.
+
+**App users** (`messaging_channel = 'app'` with a registered phone): one push a day listing open habits, `type: 'checkoff'`, which opens Today. Nothing is added to Coach, and `habit-sms-response` doesn't ask about the next habit. "Not today" isn't open; a count below its target is. Logged in `sms_followup_log` before sending; the rows are removed if the push fails, so it retries without sending twice or falling back to SMS.
+
+**Text users** (and app users with no registered phone):
+1. Get today's habits with tracking enabled, and skip any already logged
+2. **If any habit has a pending followup (sent but unanswered) → skip entire user**
+3. Send followup for the **first** unasked habit only
+4. On reply, `habit-sms-response` logs the entry and asks about the next habit
 
 ### Admin SMS Hold
 

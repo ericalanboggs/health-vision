@@ -92,6 +92,17 @@ const STRINGS: Record<string, Record<string, string>> = {
     es: `¡Bienvenido/a al Coaching por SMS de Summit Health! Ya estás suscrito/a a mensajes recurrentes. La frecuencia varía. Pueden aplicar tarifas de mensajes y datos. Responde HELP para ayuda, STOP para cancelar.`,
     'pt-BR': `Bem-vindo/a ao Coaching por SMS da Summit Health! Você agora está inscrito/a para receber mensagens recorrentes. A frequência varia. Podem incidir tarifas de mensagem e dados. Responda HELP para ajuda, STOP para cancelar.`,
   },
+  // ── Evening check-off push (habit-sms-followup, app users) ────────────────
+  checkoff_title: {
+    en: `Check off your habits`,
+    es: `Marca tus hábitos`,
+    'pt-BR': `Marque seus hábitos`,
+  },
+  checkoff_body: {
+    en: `Still open: {habits}`,
+    es: `Pendientes: {habits}`,
+    'pt-BR': `Pendentes: {habits}`,
+  },
   compliance_stop_footer: {
     en: `Reply STOP to opt out.`,
     es: `Responde STOP para cancelar.`,

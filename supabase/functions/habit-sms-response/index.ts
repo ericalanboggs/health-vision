@@ -7,6 +7,7 @@ import { loadUserContext, formatContextForPrompt } from '../_shared/user_context
 import { SUMMIT_LINKS } from '../_shared/summit_links.ts'
 import { coachKnowledgeBlock, languageDirective } from '../_shared/coach_knowledge.ts'
 import { formatDays, formatTime } from '../_shared/scheduleParse.ts'
+import { appDevices, followupMinutes } from '../_shared/followup.ts'
 
 const COACH_FLAG_EMAIL = 'eric@summithealth.app'
 
@@ -1496,20 +1497,20 @@ serve(async (req) => {
  */
 async function chainToNextHabit(
   supabase: ReturnType<typeof createClient>,
-  profile: { id: string; first_name: string; timezone: string; tracking_followup_time?: string | null },
+  profile: { id: string; first_name: string; timezone: string; tracking_followup_time?: string | null; messaging_channel?: string | null },
   phone: string,
   userName: string | null,
   todayStr: string,
   userTimezone: string
 ) {
   try {
+    // App users get one check-off push instead (habit-sms-followup), so never ask the next
+    // habit in Coach, even after they answer an older question there.
+    if ((await appDevices(supabase, profile)).length > 0) return
+
     // Don't chain followups outside the user's followup window.
     // A late reply (e.g. midnight reply to an 8pm prompt) shouldn't trigger
     // new prompts while the user is asleep.
-    const trackingFollowupTime = profile.tracking_followup_time || '17:00:00'
-    const [followupHour, followupMinute] = trackingFollowupTime.split(':').map(Number)
-    const followupMinutes = followupHour * 60 + followupMinute
-
     const timeFormatter = new Intl.DateTimeFormat('en-US', {
       timeZone: userTimezone,
       hour: 'numeric',
@@ -1521,16 +1522,6 @@ async function chainToNextHabit(
     const currentMinute = parseInt(parts.find(p => p.type === 'minute')?.value || '0')
     const currentMinutes = currentHour * 60 + currentMinute
 
-    // Normalize for midnight wrap-around so late-evening followup_times still work
-    let minutesFromFollowup = currentMinutes - followupMinutes
-    if (minutesFromFollowup < -720) minutesFromFollowup += 1440
-    if (minutesFromFollowup > 720) minutesFromFollowup -= 1440
-
-    // Lower bound: don't chain before the followup window opens.
-    if (minutesFromFollowup < -15) {
-      console.log(`Skipping chain — before followup window (${minutesFromFollowup} min from ${trackingFollowupTime})`)
-      return
-    }
     // Upper bound: never send a chained prompt after 11pm local, regardless of
     // when the user's followup time is. An absolute bedtime ceiling is correct
     // for any followup_time (a relative offset would let a late followup_time
@@ -1545,7 +1536,7 @@ async function chainToNextHabit(
     // Get all active (non-archived) habits scheduled for today
     const { data: todayHabits } = await supabase
       .from('weekly_habits')
-      .select('habit_name')
+      .select('habit_name, reminder_time, time_of_day')
       .eq('user_id', profile.id)
       .eq('day_of_week', dayOfWeek)
       .is('archived_at', null)
@@ -1560,6 +1551,16 @@ async function chainToNextHabit(
       .eq('tracking_enabled', true)
 
     if (!allTrackingConfigs || allTrackingConfigs.length === 0) return
+
+    // Lower bound: don't ask before today's follow-up time (same rule as habit-sms-followup).
+    const trackedToday = todayHabits.filter(habit =>
+      allTrackingConfigs.some(config => config.habit_name === habit.habit_name)
+    )
+    const followupAt = followupMinutes(profile.tracking_followup_time, trackedToday)
+    if (currentMinutes < followupAt) {
+      console.log(`Skipping chain — before today's follow-up time (now: ${currentMinutes}, followup: ${followupAt} min)`)
+      return
+    }
 
     // Check entries for BOTH today (user timezone) and the UTC date to handle timezone edge cases
     const nowUtcDate = new Date().toISOString().split('T')[0]

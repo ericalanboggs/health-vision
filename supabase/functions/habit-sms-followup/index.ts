@@ -3,6 +3,10 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
 import { trackYesNoReplies, trackCountReplies } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
+import {
+  appDevices, followupMinutes, inFollowupWindow, isStillOpen, savedFollowupMinutes, sendCheckoffPush,
+  type AppDevice,
+} from '../_shared/followup.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -17,6 +21,8 @@ interface Profile {
   timezone: string
   tracking_followup_time: string
   sms_conversational?: boolean
+  messaging_channel?: string | null
+  preferred_language?: string | null
 }
 
 interface TrackingConfig {
@@ -34,6 +40,8 @@ interface Habit {
   user_id: string
   habit_name: string
   day_of_week: number
+  reminder_time?: string | null
+  time_of_day?: string | null
 }
 
 /**
@@ -189,6 +197,59 @@ Write the SMS now (under 130 chars, no quotes):`
   }
 }
 
+/**
+ * Send an app user's one check-off push for today. The log rows are saved first and removed if
+ * the push fails, so it can be retried but never sent twice. Returns null if there's nothing to send.
+ */
+async function sendCheckoff(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  profile: Profile,
+  devices: AppDevice[],
+  habits: Habit[],
+  configs: TrackingConfig[],
+  local: { dateStr: string; todayStartUtc: string },
+  now: Date,
+): Promise<'sent' | 'failed' | null> {
+  const [sentToday, entriesToday] = await Promise.all([
+    supabase.from('sms_followup_log').select('id')
+      .eq('user_id', profile.id).gte('sent_at', local.todayStartUtc).limit(1),
+    supabase.from('habit_tracking_entries').select('habit_name, completed, metric_value')
+      .eq('user_id', profile.id).eq('entry_date', local.dateStr),
+  ])
+  if (sentToday.error || entriesToday.error) {
+    console.error(`User ${profile.id}: check-off lookup failed`, sentToday.error || entriesToday.error)
+    return 'failed'
+  }
+  if (sentToday.data.length > 0) return null
+
+  // deno-lint-ignore no-explicit-any
+  const entries = new Map<string, any>(entriesToday.data.map((e: any) => [e.habit_name, e]))
+  const open = [...new Set(habits.map((h) => h.habit_name))].filter((name) =>
+    isStillOpen(configs.find((c) => c.habit_name === name)!, entries.get(name))
+  )
+  if (open.length === 0) return null
+
+  // message_sent must not match anything in Coach: habit-sms-response compares it with the
+  // last Coach message to decide whether a reply is a habit answer. This push isn't a question.
+  const { data: claimed, error: claimError } = await supabase.from('sms_followup_log')
+    .insert(open.map((habit_name) => ({
+      user_id: profile.id, habit_name, sent_at: now.toISOString(), message_sent: '[check-off push]',
+    })))
+    .select('id')
+  if (claimError) {
+    console.error(`User ${profile.id}: couldn't log the check-off push, not sending`, claimError)
+    return 'failed'
+  }
+
+  if (await sendCheckoffPush(supabase, devices, open, profile.preferred_language)) return 'sent'
+
+  const { error: undoError } = await supabase.from('sms_followup_log')
+    .delete().in('id', claimed.map((row: { id: string }) => row.id))
+  if (undoError) console.error(`User ${profile.id}: couldn't clear the failed check-off push`, undoError)
+  return 'failed'
+}
+
 serve(async (req) => {
   try {
     // Verify authorization
@@ -253,39 +314,9 @@ serve(async (req) => {
       const userTimezone = profile.timezone || 'America/Chicago'
       const userLocalTime = getCurrentTimeInTimezone(userTimezone)
 
-      // Parse user's followup time (e.g., "17:00:00")
-      const [followupHour, followupMinute] = (profile.tracking_followup_time || '17:00:00').split(':').map(Number)
-
-      // Check if it's within the followup window (within 15 minutes of their followup time)
+      // The follow-up never goes out before the saved time, so skip the lookups until then.
       const userTimeInMinutes = userLocalTime.hours * 60 + userLocalTime.minutes
-      const followupTimeInMinutes = followupHour * 60 + followupMinute
-      const timeDiff = Math.abs(userTimeInMinutes - followupTimeInMinutes)
-
-      if (timeDiff > 15) {
-        console.log(`User ${profile.id}: Not followup time yet (current: ${userLocalTime.hours}:${userLocalTime.minutes}, followup: ${followupHour}:${followupMinute})`)
-        continue
-      }
-
-      console.log(`User ${profile.id}: Within followup window`)
-
-      // Skip if user is mid-reflection conversation. Only treat as "active" if
-      // the user actually engaged — once they reply, `step` transitions from
-      // 'awaiting_reply' to 'conversing'. An unanswered opener should NOT block
-      // habit followups; its 18h expiry would otherwise silently kill Sunday
-      // evening followups for any user who didn't reply to the reflection.
-      const { data: activeReflection } = await supabase
-        .from('sms_reflection_sessions')
-        .select('id, step')
-        .eq('user_id', profile.id)
-        .gt('expires_at', new Date().toISOString())
-        .neq('step', 'awaiting_reply')
-        .limit(1)
-        .maybeSingle()
-
-      if (activeReflection) {
-        console.log(`User ${profile.id}: Active reflection session — skipping followup`)
-        continue
-      }
+      if (userTimeInMinutes < savedFollowupMinutes(profile.tracking_followup_time)) continue
 
       // Get user's tracking configs that are enabled
       const { data: trackingConfigs, error: configError } = await supabase
@@ -319,6 +350,48 @@ serve(async (req) => {
 
       if (habitsWithTracking.length === 0) {
         console.log(`User ${profile.id}: No tracked habits for today`)
+        continue
+      }
+
+      // Saved time, or today's last habit with check-ins on if that's later.
+      const followupAt = followupMinutes(profile.tracking_followup_time, habitsWithTracking)
+      if (!inFollowupWindow(userTimeInMinutes, followupAt)) {
+        console.log(`User ${profile.id}: Outside followup window (now: ${userTimeInMinutes}, followup: ${followupAt} min)`)
+        continue
+      }
+
+      // App users get one push that opens Today, instead of questions in Coach.
+      let devices: AppDevice[]
+      try {
+        devices = await appDevices(supabase, profile)
+      } catch (error) {
+        console.error(`User ${profile.id}:`, error)
+        continue // Try again next run rather than falling back to a text.
+      }
+      if (devices.length > 0) {
+        const status = await sendCheckoff(
+          supabase, profile, devices, habitsWithTracking, trackingConfigs, userLocalTime, now,
+        )
+        if (status) results.push({ userId: profile.id, type: 'checkoff', status })
+        continue
+      }
+
+      // Skip if user is mid-reflection conversation. Only treat as "active" if
+      // the user actually engaged — once they reply, `step` transitions from
+      // 'awaiting_reply' to 'conversing'. An unanswered opener should NOT block
+      // habit followups; its 18h expiry would otherwise silently kill Sunday
+      // evening followups for any user who didn't reply to the reflection.
+      const { data: activeReflection } = await supabase
+        .from('sms_reflection_sessions')
+        .select('id, step')
+        .eq('user_id', profile.id)
+        .gt('expires_at', new Date().toISOString())
+        .neq('step', 'awaiting_reply')
+        .limit(1)
+        .maybeSingle()
+
+      if (activeReflection) {
+        console.log(`User ${profile.id}: Active reflection session — skipping followup`)
         continue
       }
 

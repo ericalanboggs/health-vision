@@ -395,7 +395,7 @@ export default function Profile() {
                       End-of-Day Follow-up
                     </label>
                     <p className="text-body-sm text-text-muted mb-2">
-                      We'll send you an SMS at this time to check in on your habits for the day.
+                      We'll check in about your habits at this time, or at the time of your last habit that day with check-ins on, if that's later (up to 11 PM).
                       {!formData.smsConsent && (
                         <span className="block mt-1 text-feedback-warning">
                           Enable SMS in Personal Information above to receive follow-ups.
