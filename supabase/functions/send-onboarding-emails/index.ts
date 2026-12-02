@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail, sendEmailsInBatches, type EmailPayload } from '../_shared/resend.ts'
 import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 import { hasAccess } from '../_shared/access.ts'
+import { isServiceRoleJwt } from '../_shared/inbound.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -459,9 +460,10 @@ serve(async (req) => {
       // No body or invalid JSON - proceed with normal operation
     }
 
-    // Verify authorization
-    const authHeader = req.headers.get('Authorization')
-    if (!authHeader) {
+    // Scheduled job only (call_edge_function sends a service-role JWT). Deployed with
+    // verify_jwt ON, so the gateway has checked the signature; this rejects the public anon
+    // key and user logins, including for testEmail sends to arbitrary addresses.
+    if (!isServiceRoleJwt(req)) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
         headers: { 'Content-Type': 'application/json' },
