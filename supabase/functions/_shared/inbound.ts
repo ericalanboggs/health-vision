@@ -25,6 +25,28 @@ export function isInternalCall(
   return bearer === serviceRoleKey
 }
 
+/**
+ * True when the caller sent a service-role JWT, whichever copy of the key it is (the scheduled
+ * jobs store their own copies, which aren't byte-for-byte SUPABASE_SERVICE_ROLE_KEY).
+ *
+ * ONLY SAFE WITH verify_jwt ON: this reads the token's claims without checking its signature,
+ * because the Supabase gateway already did. With verify_jwt off, anyone could forge one.
+ * The public anon key and user logins carry other roles, so they're refused.
+ */
+export function isServiceRoleJwt(req: Request): boolean {
+  if (isInternalCall(req)) return true
+  const bearer = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+  const payload = bearer.split('.')[1]
+  if (!payload) return false
+  try {
+    const b64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)))
+    return claims?.role === 'service_role'
+  } catch {
+    return false
+  }
+}
+
 export function forbidden(): Response {
   return new Response('Forbidden', { status: 403 })
 }

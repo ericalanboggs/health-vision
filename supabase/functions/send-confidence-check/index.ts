@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { confidenceReplies } from '../_shared/quick_replies.ts'
+import { forbidden, isServiceRoleJwt } from '../_shared/inbound.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -54,7 +55,10 @@ function getMondayOfWeek(): string {
   return monday.toISOString().split('T')[0]
 }
 
-serve(async (_req: Request) => {
+serve(async (req: Request) => {
+  // Scheduled job only. Without this, anyone with the URL could make it message every user.
+  // Deploy with verify_jwt ON (no --no-verify-jwt): isServiceRoleJwt relies on the gateway.
+  if (!isServiceRoleJwt(req)) return forbidden()
   try {
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
     const mondayStr = getMondayOfWeek()

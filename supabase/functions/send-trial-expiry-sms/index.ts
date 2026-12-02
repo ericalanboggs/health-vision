@@ -37,7 +37,10 @@ serve(async (req) => {
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('id, first_name, phone, trial_ends_at, subscription_status, admin_sms_hold_until')
-      .eq('sms_opt_in', true) // Not CAN_MESSAGE_FILTER: don't send this offer to more app users
+      // Texts only. App users never get this offer or its link (App Store rules on in-app
+      // purchase links), and it says "the last text from us".
+      .eq('sms_opt_in', true)
+      .eq('messaging_channel', 'sms')
       .is('deleted_at', null)
       .not('phone', 'is', null)
       .not('trial_ends_at', 'is', null)

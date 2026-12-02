@@ -207,8 +207,8 @@ export const doSomething = async (params) => {
 | `send-all-weekly-digests` | Cron | **YES** | Batch runner for weekly digests |
 | `generate-weekly-digest` | Internal | **YES** | Compute weekly digest data |
 | `generate-all-weekly-digests` | Cron | **YES** | Batch digest generator |
-| `send-confidence-check` | Cron (Monday mid-morning) | **YES** | **Biweekly** habit summary + confidence question (1-5). Cron runs weekly but each user is gated to once every ~2 weeks via a 13-day lookback on prior `confidence_check` sends. Skips users < 7 days old and **excludes Motivation Mode users** (`motivation_mode = false`). |
-| `send-challenge-completion-sms` | Cron (Monday 2PM UTC) | **YES** | AI congratulations SMS + archive prompt when challenge completed |
+| `send-confidence-check` | Cron (Monday 3:30PM UTC, `call_edge_function`) | NO (2026-12-02; requires a service-role JWT, `isServiceRoleJwt`) | **Biweekly** habit summary + confidence question (1-5). Cron runs weekly but each user is gated to once every ~2 weeks via a 13-day lookback on prior `confidence_check` sends. Skips users < 7 days old and **excludes Motivation Mode users** (`motivation_mode = false`). |
+| `send-challenge-completion-sms` | Cron (Monday 2PM UTC, `call_edge_function`) | NO (2026-12-02; requires a service-role JWT, `isServiceRoleJwt`) | AI congratulations SMS + archive prompt when challenge completed |
 | `send-weekly-synthesis-sms` | Cron | NO (live 2026-11-28; cron sends the service-role JWT) | SMS weekly summary |
 | `daily-health-report` | Cron | **YES** | Daily summary report |
 | `delivery-completeness-check` | Cron/manual | **YES** | Audit SMS/email delivery |
@@ -512,7 +512,12 @@ in-app instead of by SMS — free push instead of paid Twilio, and works for use
   builds set `sms_opt_in = true` automatically, so don't treat it as proof for those users.
 - **Consent:** `sms_opt_in` is consent for TEXTS only. Automated messages go to anyone on the app,
   or anyone with `sms_opt_in = true` (`canMessage` / `CAN_MESSAGE_FILTER`). Exception:
-  `send-trial-expiry-sms` still requires `sms_opt_in`, so its offer doesn't reach more app users.
+  `send-trial-expiry-sms` also requires `messaging_channel = 'sms'` (2026-12-02), so app users
+  never get its offer or link.
+- **Scheduled-job keys (2026-12-02):** the copies of the service-role key in `app_config` and
+  Vault are NOT byte-for-byte `SUPABASE_SERVICE_ROLE_KEY` (the Vault copy also has stray
+  whitespace), so `isInternalCall` refuses cron calls. Cron-only functions use
+  `isServiceRoleJwt` with verify_jwt ON instead, and jobs call `call_edge_function()`.
 - **Outbound:** every sender already calls `sendSMS()`; it looks up the recipient's channel by
   `user_id`. For `'app'` it saves the row with `channel = 'app'`, then pushes to each
   `user_push_tokens` device — **that
@@ -884,8 +889,8 @@ That's the whole flow — commit, push, done. New routes (e.g. `/lifestyle-chang
    supabase functions deploy sms-motivation-checkin --no-verify-jwt
    supabase functions deploy sms-add-habit --no-verify-jwt
    supabase functions deploy sms-manage-habits --no-verify-jwt
-   supabase functions deploy send-challenge-completion-sms --no-verify-jwt
-   supabase functions deploy send-confidence-check --no-verify-jwt
+   supabase functions deploy send-challenge-completion-sms   # verify_jwt ON since 2026-12-02
+   supabase functions deploy send-confidence-check           # verify_jwt ON since 2026-12-02
    supabase functions deploy send-march-update --no-verify-jwt
    supabase functions deploy generate-weekly-tracker --no-verify-jwt
    supabase functions deploy export-coaching-brief --no-verify-jwt

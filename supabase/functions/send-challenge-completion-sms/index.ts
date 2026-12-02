@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
+import { forbidden, isServiceRoleJwt } from '../_shared/inbound.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -62,6 +63,9 @@ const CHALLENGES: Record<string, { title: string; icon: string; focusAreas: { sl
 }
 
 serve(async (req: Request) => {
+  // Scheduled job only. Without this, anyone with the URL could make it message every user.
+  // Deploy with verify_jwt ON (no --no-verify-jwt): isServiceRoleJwt relies on the gateway.
+  if (!isServiceRoleJwt(req)) return forbidden()
   try {
     const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
