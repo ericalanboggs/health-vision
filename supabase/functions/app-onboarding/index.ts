@@ -44,6 +44,17 @@ const TEXT_FIELDS: Record<string, number> = {
 const LIST_FIELDS = ['barriers', 'habitsToImprove']
 const LANGUAGES = ['en', 'es', 'pt-BR']
 
+/**
+ * Testing only: numbers (comma-separated, any US format) in the APP_SIGNUP_SHARED_PHONES secret
+ * may sign up even though another account already verified them. While both accounts exist,
+ * texts from that number match neither (see _shared/inbound.ts), so delete the test account
+ * when done and unset the secret.
+ */
+function sharedPhoneAllowed(phone: string): boolean {
+  return (Deno.env.get('APP_SIGNUP_SHARED_PHONES') ?? '')
+    .split(',').map((p) => toE164(p.trim())).includes(phone)
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 
@@ -75,7 +86,7 @@ Deno.serve(async (req) => {
           .eq('phone', phone).eq('phone_verified', true).is('deleted_at', null)
           .neq('id', user.id).limit(1)
         if (takenError) throw takenError
-        if (taken?.length) return json({ error: 'phone_in_use' }, 409)
+        if (taken?.length && !sharedPhoneAllowed(phone)) return json({ error: 'phone_in_use' }, 409)
 
         const fields: Record<string, unknown> = {
           first_name: firstName,
