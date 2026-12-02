@@ -112,7 +112,7 @@ export const QUICK_PLAN_QUESTIONS = [
   {
     field: 'timeCapacity',
     section: 'Where you are now',
-    prompt: 'How much time can you actually give this?',
+    prompt: 'How much time can you actually give this each day?',
     subtitle: 'The real number, not the aspirational one.',
   },
   { field: 'barriers', section: "What's in the way", question: BARRIERS_QUESTION },
