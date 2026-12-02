@@ -8,6 +8,7 @@ import { ContentRecommendationEngine } from './contentRecommendationEngine.ts'
 import { assembleMarkdown, generateSubject } from './assembleMarkdown.ts'
 import { refineEmailCopy } from './refineEmailCopy.ts'
 import { DigestOutput } from './types.ts'
+import { identifyCaller } from '../_shared/caller.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -28,9 +29,13 @@ const SPOTIFY_CLIENT_SECRET = Deno.env.get('SPOTIFY_CLIENT_SECRET')
  */
 serve(async (req) => {
   try {
-    // Validate authorization
-    const authHeader = req.headers.get('Authorization')
-    if (!authHeader) {
+    // Validate authorization. verify_jwt is off, so check here. Our own functions (service
+    // key: the Sunday batch, app-onboarding) may generate any digest. A signed-in user may only
+    // seed their own first digest (week 1, as the web does after signup), once. Each run costs
+    // several OpenAI calls, so nobody else gets to start one.
+    const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
+    const caller = await identifyCaller(req, supabase)
+    if (!caller) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
         headers: { 'Content-Type': 'application/json' },
@@ -47,6 +52,22 @@ serve(async (req) => {
       })
     }
 
+    if (caller.kind === 'user') {
+      if (user_id !== caller.id || week_number !== 1) {
+        return new Response(JSON.stringify({ error: 'Forbidden' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      const { data: existing } = await supabase
+        .from('weekly_digests').select('id').eq('user_id', user_id).eq('week_number', 1).limit(1)
+      if (existing?.length) {
+        return new Response(JSON.stringify({ message: 'First digest already exists', user_id }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+    }
+
     // Default to current week if not specified
     const targetWeek = week_number || getCurrentWeekNumber()
 
@@ -55,8 +76,6 @@ serve(async (req) => {
     console.log(`Week: ${targetWeek}`)
     console.log(`Timestamp: ${new Date().toISOString()}\n`)
 
-    // Initialize Supabase client
-    const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
     // Step 1: Load user context
     console.log('Step 1: Loading user context...')

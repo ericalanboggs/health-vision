@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail } from '../_shared/resend.ts'
+import { identifyCaller } from '../_shared/caller.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -211,11 +212,20 @@ serve(async (req) => {
       // No body or invalid JSON
     }
 
-    // Verify authorization
-    const authHeader = req.headers.get('Authorization')
-    if (!authHeader) {
+    // Verify authorization. verify_jwt is off, so check here: our own functions (service key)
+    // may send to anyone; a signed-in user only triggers their own welcome email; test sends
+    // to an arbitrary address are internal only.
+    const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
+    const caller = await identifyCaller(req, supabase)
+    if (!caller) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (caller.kind === 'user' && (testEmail || userId !== caller.id)) {
+      return new Response(JSON.stringify({ error: 'Forbidden' }), {
+        status: 403,
         headers: { 'Content-Type': 'application/json' },
       })
     }
@@ -256,9 +266,6 @@ serve(async (req) => {
         headers: { 'Content-Type': 'application/json' },
       })
     }
-
-    // Initialize Supabase client with service role
-    const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
     // Get user profile
     const { data: profile, error: profileError } = await supabase
