@@ -1,9 +1,13 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
+import { reportOpenAIStatus, isOpenAIAccountError } from '../_shared/ops_alerts.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY')
+/** Calls per member per UTC day. Generous for real use (habit ideas, vision help); stops abuse. */
+const DAILY_LIMIT = Number(Deno.env.get('AI_CHAT_DAILY_LIMIT') ?? '50')
+const MAX_TOKENS_CAP = 2000
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -54,13 +58,25 @@ serve(async (req) => {
       )
     }
 
+    // Daily cap per member. If the counter itself fails, allow the call (log it) rather than
+    // break AI for everyone over a bookkeeping error.
+    const { data: withinLimit, error: usageError } = await supabase
+      .rpc('bump_ai_chat_usage', { p_user_id: user.id, p_limit: DAILY_LIMIT })
+    if (usageError) console.error('ai-chat usage count failed:', usageError)
+    else if (withinLimit === false) {
+      return new Response(
+        JSON.stringify({ error: 'daily_limit', message: 'You’ve reached today’s limit for AI help. It resets tomorrow.' }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     // Forward to OpenAI
     const openaiBody: Record<string, unknown> = {
       model: 'gpt-4o-mini',
       messages,
+      max_tokens: Math.min(Number(max_tokens) || 1500, MAX_TOKENS_CAP),
     }
     if (temperature !== undefined) openaiBody.temperature = temperature
-    if (max_tokens !== undefined) openaiBody.max_tokens = max_tokens
     if (response_format) openaiBody.response_format = response_format
 
     const openaiRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -75,6 +91,9 @@ serve(async (req) => {
     if (!openaiRes.ok) {
       const errBody = await openaiRes.text()
       console.error('OpenAI API error:', openaiRes.status, errBody)
+      if (isOpenAIAccountError(openaiRes.status, errBody)) {
+        await reportOpenAIStatus(supabase, false, `ai-chat got ${openaiRes.status}: ${errBody.slice(0, 300)}`)
+      }
       return new Response(
         JSON.stringify({ error: 'AI service error' }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

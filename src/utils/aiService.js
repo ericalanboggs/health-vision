@@ -22,7 +22,8 @@ const callAI = async (messages, { temperature, max_tokens, response_format } = {
   if (error) {
     // Surface the function's JSON error when available; else a generic message.
     let detail = ''
-    try { detail = (await error.context?.json())?.error || '' } catch { /* ignore */ }
+    // ai-chat's daily limit sends a readable `message` alongside the `error` code.
+    try { const j = await error.context?.json(); detail = j?.message || j?.error || '' } catch { /* ignore */ }
     throw new Error(detail || error.message || 'AI request failed')
   }
   if (data?.error) throw new Error(data.error)
