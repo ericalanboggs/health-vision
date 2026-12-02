@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -419,9 +420,7 @@ serve(async (req) => {
 
     // Filter to users with active subscription or active trial
     const activeProfiles = profiles.filter((p: Profile) => {
-      if (p.subscription_status === 'active') return true
-      if (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()) return true
-      return false
+      return hasAccess(p)
     })
 
     console.log(`Found ${activeProfiles.length} users with active subscription/trial (filtered from ${profiles.length})`)

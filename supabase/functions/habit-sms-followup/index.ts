@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { trackYesNoReplies, trackCountReplies } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
+import { hasAccess } from '../_shared/access.ts'
 import {
   appDevices, followupMinutes, inFollowupWindow, isStillOpen, savedFollowupMinutes, sendCheckoffPush,
   type AppDevice,
@@ -291,9 +292,7 @@ serve(async (req) => {
 
     // Filter to users with active subscription or active trial
     const activeProfiles = profiles.filter((p: Profile) => {
-      if (p.subscription_status === 'active') return true
-      if (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()) return true
-      return false
+      return hasAccess(p)
     })
 
     console.log(`Found ${activeProfiles.length} users with active subscription/trial (filtered from ${profiles.length})`)

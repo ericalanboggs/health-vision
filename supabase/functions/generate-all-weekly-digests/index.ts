@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
+import { hasAccess } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -61,7 +62,7 @@ serve(async (req) => {
     // Get all users with completed profiles (exclude soft-deleted)
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, email, subscription_status, trial_ends_at')
+      .select('id, first_name, email, subscription_status, trial_ends_at, early_access')
       .eq('profile_completed', true)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .not('email', 'is', null)
@@ -73,9 +74,7 @@ serve(async (req) => {
 
     // Filter to users with active subscription or active trial
     const activeProfiles = (profiles || []).filter(p => {
-      if (p.subscription_status === 'active') return true
-      if (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()) return true
-      return false
+      return hasAccess(p)
     })
 
     console.log(`${activeProfiles.length} users with active subscription or trial`)

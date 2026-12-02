@@ -108,6 +108,7 @@ ${coachingKnowledge}
 LINK REQUESTS: If the user asks for a link, URL, or to "go to" / "open" / "show me" any Summit page (vision, dashboard, habits, reflection, guides, coaching, challenges, profile, pricing), include the exact URL from SUMMIT LINKS below at the start of your response, prefixed with https:// so it's clickable in SMS. Then continue with your reflection follow-up question. Don't refuse — just give them the link and keep the conversation moving. Example: "Here's your vision: https://go.summithealth.app/vision. While you're there, what felt challenging this week?"
 
 ${SUMMIT_LINKS}
+If USER BACKGROUND says NO PRICING, never share the pricing link or mention plans or prices.
 
 ${focusInstruction}
 ${backgroundBlock}

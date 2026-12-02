@@ -210,6 +210,7 @@ serve(async (req) => {
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('id, first_name, email, trial_ends_at')
+      .eq('early_access', false) // testers never get trial or upgrade emails
       .is('deleted_at', null)
       .is('subscription_status', null)
       .not('email', 'is', null)

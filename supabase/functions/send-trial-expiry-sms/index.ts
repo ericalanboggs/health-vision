@@ -41,6 +41,7 @@ serve(async (req) => {
       // purchase links), and it says "the last text from us".
       .eq('sms_opt_in', true)
       .eq('messaging_channel', 'sms')
+      .eq('early_access', false)
       .is('deleted_at', null)
       .not('phone', 'is', null)
       .not('trial_ends_at', 'is', null)

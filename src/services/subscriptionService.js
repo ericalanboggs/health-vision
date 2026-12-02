@@ -138,6 +138,8 @@ export const hasActiveSubscription = (profile, authEmail) => {
   if (!profile) return false
   const email = authEmail || profile.email
   if (email && ADMIN_EMAILS.includes(email.toLowerCase())) return true
+  // TestFlight testers (set by Eric only; see migration 20261202120000_early_access.sql)
+  if (profile.early_access === true) return true
   if (profile.subscription_status === 'active') return true
   if (profile.trial_ends_at && new Date(profile.trial_ends_at) > new Date()) return true
   return false
@@ -145,6 +147,8 @@ export const hasActiveSubscription = (profile, authEmail) => {
 
 export const isOnTrial = (profile) => {
   if (!profile) return false
+  // Early access isn't a trial: no countdown banner or trial wording.
+  if (profile.early_access === true) return false
   if (profile.subscription_status === 'active') return false
   return profile.trial_ends_at && new Date(profile.trial_ends_at) > new Date()
 }

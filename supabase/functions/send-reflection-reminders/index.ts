@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -362,7 +363,7 @@ serve(async (req) => {
     // Get all users we can message (app or texts) + active subscription
     let profilesQuery = supabase
       .from('profiles')
-      .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until')
+      .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, early_access, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until')
       .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
@@ -388,8 +389,7 @@ serve(async (req) => {
 
     const activeProfiles = profiles.filter(p => {
       if (p.challenge_type === 'lite') return false
-      if (!(p.subscription_status === 'active' ||
-        (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()))) return false
+      if (!hasAccess(p)) return false
       // Skip users who signed up Fri/Sat/Sun — they haven't had a full week yet
       // (batch only: someone who asks to reflect gets to)
       if (!onDemandUserId && p.created_at && new Date(p.created_at) >= fridayCutoff) {

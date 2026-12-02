@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { confidenceReplies } from '../_shared/quick_replies.ts'
 import { forbidden, isServiceRoleJwt } from '../_shared/inbound.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -71,7 +72,7 @@ serve(async (req: Request) => {
     // habit-summary confidence check.
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, phone, sms_opt_in, created_at, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
+      .select('id, first_name, phone, sms_opt_in, created_at, subscription_status, trial_ends_at, early_access, deleted_at, admin_sms_hold_until')
       .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false)
       .not('phone', 'is', null)
@@ -96,9 +97,7 @@ serve(async (req: Request) => {
 
     const eligible = profiles.filter(p => {
       // Must have active subscription or trial
-      if (p.subscription_status !== 'active' && p.subscription_status !== 'trialing') {
-        if (!p.trial_ends_at || new Date(p.trial_ends_at) <= now) return false
-      }
+      if (!hasAccess(p) && p.subscription_status !== 'trialing') return false
       // Skip users who signed up in the last 7 days (they just got the welcome tour confidence check)
       if (new Date(p.created_at) > sevenDaysAgo) return false
       return true

@@ -8,6 +8,7 @@ import { SUMMIT_LINKS } from '../_shared/summit_links.ts'
 import { coachKnowledgeBlock, languageDirective } from '../_shared/coach_knowledge.ts'
 import { formatDays, formatTime } from '../_shared/scheduleParse.ts'
 import { followupMinutes } from '../_shared/followup.ts'
+import { hasAccess, mayMentionPricing } from '../_shared/access.ts'
 
 const COACH_FLAG_EMAIL = 'eric@summithealth.app'
 
@@ -536,7 +537,7 @@ HELPING WITH HABITS:
 - When the user asks for help with a habit, help directly first: give 1-2 specific, actionable tips and share a relevant guide link from AVAILABLE GUIDES if one matches the topic.
 - If you can see from RECENT SMS that this is the 3rd+ exchange on the SAME struggle, OR the user signals deeper frustration ("I've tried everything", "I can't seem to", "I don't know what to do"), suggest a coaching session.
 - If SUBSCRIPTION shows coaching sessions remaining: "This sounds like a great topic for a coaching session with Coach Eric. You've got one available — book at go.summithealth.app/coaching"
-- If NO coaching sessions available (core tier or sessions used up): still suggest coaching as a valuable next step, and mention upgrading. Say something like: "A coaching session would be perfect for working through this. Upgrade to Plus for monthly 1-on-1 time with Coach Eric — go.summithealth.app/pricing"
+- If NO coaching sessions available (core tier or sessions used up), and the context does NOT say NO PRICING: still suggest coaching as a valuable next step, and mention upgrading. Say something like: "A coaching session would be perfect for working through this. Upgrade to Plus for monthly 1-on-1 time with Coach Eric — go.summithealth.app/pricing"
 - Suggest coaching at most once per topic. If they don't take it, respect that and keep helping with tips.
 SMART ROUTING — when you detect intent that matches an existing feature, route the user there instead of trying to handle it yourself:
 - Wants to add a new habit → "Text ADD to set up a new habit right here. Summit will help you define it and get it on your schedule."
@@ -967,15 +968,14 @@ serve(async (req) => {
     const userName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || null
 
     // Check if user has active subscription or trial
-    const hasAccess = profile.subscription_status === 'active' ||
-      (profile.trial_ends_at && new Date(profile.trial_ends_at) > new Date())
-
-    if (!hasAccess) {
+    if (!hasAccess(profile)) {
       console.log(`⚠ User ${profile.id} trial expired, no active subscription`)
       const firstName = profile.first_name || 'there'
       await sendSMSWithLog(
         from,
-        `${firstName}, your Summit trial has ended. Visit go.summithealth.app/pricing to keep going.`,
+        mayMentionPricing(profile)
+          ? `${firstName}, your Summit trial has ended. Visit go.summithealth.app/pricing to keep going.`
+          : `${firstName}, your Summit access has ended. Reply here if you think that's a mistake.`,
         supabase,
         profile.id,
         userName || undefined,

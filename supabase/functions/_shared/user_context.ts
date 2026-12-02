@@ -4,6 +4,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
+import { mayMentionPricing } from './access.ts'
 
 export interface UserContext {
   firstName: string
@@ -35,6 +36,8 @@ export interface UserContext {
   subscriptionTier: string | null
   coachingSessionsRemaining: number
   preferredLanguage: string
+  /** Early access or an app user: never mention upgrading, plans or pricing. */
+  noPricing: boolean
 }
 
 /**
@@ -80,7 +83,7 @@ export async function loadUserContext(
   ] = await Promise.all([
     supabase
       .from('profiles')
-      .select('first_name, created_at, subscription_tier, subscription_current_period_end, preferred_language')
+      .select('first_name, created_at, subscription_tier, subscription_current_period_end, preferred_language, early_access, messaging_channel')
       .eq('id', userId)
       .maybeSingle(),
     supabase
@@ -274,6 +277,7 @@ export async function loadUserContext(
     subscriptionTier: tier,
     coachingSessionsRemaining,
     preferredLanguage: profile?.preferred_language || 'en',
+    noPricing: !mayMentionPricing(profile),
   }
 }
 
@@ -332,6 +336,10 @@ export function formatContextForPrompt(ctx: UserContext): string {
     lines.push(`\nSUBSCRIPTION: ${ctx.subscriptionTier} plan. ${coachStr}`)
   } else {
     lines.push(`\nSUBSCRIPTION: No active plan`)
+  }
+
+  if (ctx.noPricing) {
+    lines.push(`\nNO PRICING: Never mention upgrading, plans, prices or billing, and never share the pricing link. Coaching sessions can still be suggested with the booking link.`)
   }
 
   if (ctx.guides.length > 0) {

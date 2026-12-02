@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail, sendEmailsInBatches, type EmailPayload } from '../_shared/resend.ts'
 import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -17,6 +18,7 @@ interface Profile {
   phone: string | null
   sms_opt_in: boolean
   messaging_channel?: string | null
+  early_access?: boolean | null
   created_at: string
 }
 
@@ -273,6 +275,11 @@ function buildDay7Html(firstName: string): string {
 
 // ─── Day 13: Trial ends tomorrow ─────────────────────────────────────
 
+/** Removes the "P.S. ... trial ..." paragraph from an onboarding email. */
+function stripTrialPostscript(html: string): string {
+  return html.replace(/<tr>(?:(?!<tr>)[\s\S])*?<em>P\.S\.[^<]*trial[^<]*<\/em>[\s\S]*?<\/tr>/g, '')
+}
+
 function buildTrialEndsTomorrowHtml(firstName: string): string {
   const body = [
     heading('Your trial ends tomorrow'),
@@ -508,7 +515,7 @@ serve(async (req) => {
 
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, email, phone, sms_opt_in, messaging_channel, created_at, subscription_status, trial_ends_at, admin_sms_hold_until')
+      .select('id, first_name, email, phone, sms_opt_in, messaging_channel, created_at, subscription_status, trial_ends_at, early_access, admin_sms_hold_until')
       .eq('profile_completed', true)
       .not('email', 'is', null)
       .is('deleted_at', null)
@@ -530,9 +537,7 @@ serve(async (req) => {
 
     // Filter to users with active subscription or active trial
     const activeProfiles = (profiles || []).filter(p => {
-      if (p.subscription_status === 'active') return true
-      if (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()) return true
-      return false
+      return hasAccess(p)
     })
 
     console.log(`${activeProfiles.length} users with active subscription or trial`)
@@ -582,6 +587,8 @@ serve(async (req) => {
       const usersForDay = usersByDay[dayConfig.day] || []
 
       for (const user of usersForDay) {
+        // Testers aren't on a trial: no trial-ending emails, and no trial P.S. lines.
+        if (user.early_access && dayConfig.day >= 13) continue
         const key = `${user.id}:${dayConfig.emailType}`
         if (sentSet.has(key)) {
           console.log(`Skipping ${user.email} - ${dayConfig.emailType} already sent`)
@@ -590,7 +597,8 @@ serve(async (req) => {
 
         const firstName = user.first_name || 'there'
         const subject = dayConfig.subject(firstName)
-        const html = dayConfig.buildHtml(firstName)
+        let html = dayConfig.buildHtml(firstName)
+        if (user.early_access) html = stripTrialPostscript(html)
 
         emailPayloads.push({
           to: user.email,

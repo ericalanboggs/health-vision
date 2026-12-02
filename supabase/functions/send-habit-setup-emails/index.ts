@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmailsInBatches, type EmailPayload } from '../_shared/resend.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -237,7 +238,7 @@ serve(async (req) => {
 
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, email, profile_completed, subscription_status, trial_ends_at')
+      .select('id, first_name, email, profile_completed, subscription_status, trial_ends_at, early_access')
       .eq('profile_completed', true)
       .not('email', 'is', null)
       .is('deleted_at', null)
@@ -252,9 +253,7 @@ serve(async (req) => {
 
     // Filter to users with active subscription or active trial
     const activeProfiles = (profiles || []).filter(p => {
-      if (p.subscription_status === 'active') return true
-      if (p.trial_ends_at && new Date(p.trial_ends_at) > new Date()) return true
-      return false
+      return hasAccess(p)
     })
 
     console.log(`${activeProfiles.length} users with active subscription or trial`)

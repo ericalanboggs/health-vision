@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail } from '../_shared/resend.ts'
 import { CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
+import { hasAccess } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -79,7 +80,7 @@ serve(async (req) => {
     if (habitUserIds.length > 0) {
       const { data: profiles, error: profilesErr } = await supabase
         .from('profiles')
-        .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, challenge_type, admin_sms_hold_until')
+        .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, early_access, challenge_type, admin_sms_hold_until')
         .in('id', habitUserIds)
         .or(CAN_MESSAGE_FILTER)
         // Mirror send-sms-reminders exactly: Motivation Mode users are off the
@@ -97,9 +98,7 @@ serve(async (req) => {
       const now2 = new Date()
       smsEligibleProfiles = (profiles || []).filter(p => {
         if (p.challenge_type === 'lite') return false
-        if (p.subscription_status === 'active') return true
-        if (p.trial_ends_at && new Date(p.trial_ends_at) > now2) return true
-        return false
+        return hasAccess(p)
       })
     }
 
@@ -188,7 +187,7 @@ serve(async (req) => {
       // Get all eligible users (profile_completed + has email + not deleted + active sub or trial)
       const { data: allProfiles, error: eligErr } = await supabase
         .from('profiles')
-        .select('id, first_name, email, subscription_status, trial_ends_at')
+        .select('id, first_name, email, subscription_status, trial_ends_at, early_access')
         .eq('profile_completed', true)
         .not('email', 'is', null)
         .is('deleted_at', null)
@@ -200,8 +199,7 @@ serve(async (req) => {
 
       const now = new Date()
       const eligibleUsers = (allProfiles || []).filter(p =>
-        p.subscription_status === 'active' ||
-        (p.trial_ends_at && new Date(p.trial_ends_at) > now)
+        hasAccess(p)
       )
 
       // Get users who have a digest for this week
