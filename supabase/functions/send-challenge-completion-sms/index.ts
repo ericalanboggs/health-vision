@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -95,7 +95,7 @@ serve(async (req: Request) => {
         // Get user profile
         const { data: profile } = await supabase
           .from('profiles')
-          .select('first_name, phone, sms_opt_in, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
+          .select('first_name, phone, sms_opt_in, messaging_channel, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
           .eq('id', enrollment.user_id)
           .maybeSingle()
 
@@ -107,7 +107,7 @@ serve(async (req: Request) => {
           continue
         }
 
-        if (!profile || !profile.phone || !profile.sms_opt_in || profile.deleted_at) {
+        if (!profile || !profile.phone || !canMessage(profile) || profile.deleted_at) {
           console.log(`Skipping user ${enrollment.user_id}: no phone, not opted in, or deleted`)
           // Still mark as sent so we don't retry
           await supabase
@@ -186,7 +186,7 @@ serve(async (req: Request) => {
 
         // Send congratulations SMS
         const congratsResult = await sendSMS(
-          { to: profile.phone, body: congratsMessage },
+          { to: profile.phone, body: congratsMessage, automated: true },
           { supabase, logTable: 'sms_messages', extra: { user_id: enrollment.user_id, sent_by_type: 'challenge_completion' } }
         )
 
@@ -200,7 +200,7 @@ serve(async (req: Request) => {
         const archiveMessage = `Want to keep your plan tidy? Reply ARCHIVE to shelve your ${challenge.title} habits. You can restore them anytime from the Habits page.`
 
         const archiveResult = await sendSMS(
-          { to: profile.phone, body: archiveMessage },
+          { to: profile.phone, body: archiveMessage, automated: true },
           { supabase, logTable: 'sms_messages', extra: { user_id: enrollment.user_id, sent_by_type: 'challenge_completion' } }
         )
 

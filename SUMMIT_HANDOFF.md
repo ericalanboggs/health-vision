@@ -159,7 +159,8 @@ export const doSomething = async (params) => {
 ### Shared Utilities (`supabase/functions/_shared/`)
 
 **`sms.ts`** — outbound messaging: channel routing + Twilio SMS with exponential backoff retry (1s, 2s, 4s on 429)
-- `sendSMS(payload, logOptions?)` — returns `{ success, sid?, error?, channel? }`. Despite the name it routes by channel: users on `profiles.messaging_channel = 'app'` get an APNs push + in-app message instead of an SMS (see §5 "App Messaging Channel"). `payload.channel: 'sms'` forces SMS (phone verification/OTP).
+- `sendSMS(payload, logOptions?)` — returns `{ success, sid?, error?, channel? }`. Despite the name it routes by channel: users on `profiles.messaging_channel = 'app'` get the message saved to Coach plus an APNs push, and are never texted as a backup (see §5 "App Messaging Channel"). The account comes from `extra.user_id`, never a phone lookup. `payload.channel: 'sms'` forces SMS (phone verification, HELP/START replies, crisis texts).
+- `automated: true` — set on every scheduled send. Re-checks `canMessage()` right before sending. `CAN_MESSAGE_FILTER` is the same rule for queries.
 - Supports `accountSid`, `authToken`, `from` overrides for multi-account Twilio
 - Optional logging to `sms_messages` or `sms_reminders` table
 
@@ -234,7 +235,7 @@ export const doSomething = async (params) => {
 | `generate-motivation-batch` | Cron (weekly) + admin POST | **YES** | Builds a week of Motivation Mode content (video/article/quote) per `motivation_mode` user. Two-pass: plan an arc from the steering prompt → resolve real candidates (YouTube + Tavily) → LLM picks + frames the actual piece → link-verify. Inserts `pending_review`. Admin body `{userId, regenerate}`. See §7.6. |
 | `send-daily-motivation` | Cron (every 30 min) | NO (live 2026-11-28; cron sends the service-role JWT) | Sends the next approved Motivation Mode item at ~9:30am user-local (once/day guard) + the weekly readiness ruler on the user's `motivation_checkin_day`. See §7.6. |
 | `app-send-message` | User iOS app POST | NO (user JWT) | A message typed in the user app's Coach chat. Authenticates the user, rate-limits (20 / 5 min), then forwards to `twilio-webhook` as `From=<user phone>` with `x-summit-channel: app` + service-role bearer, so it runs the same routing as an SMS. Requires `messaging_channel = 'app'`. See §5 "App Messaging Channel". |
-| `app-register-device` | User iOS app POST | NO (user JWT) | Registers/unregisters the user app's APNs token (`user_push_tokens`); `channel: 'app'\|'sms'` switches the user's messaging channel (`'app'` also sets `sms_opt_in = true`, the consent flag every sender requires). |
+| `app-register-device` | User iOS app POST | NO (user JWT) | Registers/unregisters the user app's APNs token (`user_push_tokens`); `action: 'use_app'` moves the user's messages to the app (their choice) and never touches `sms_opt_in`. Registering a device doesn't change the channel. |
 | `sms-motivation-checkin` | Internal (from twilio-webhook) | **YES** | Multi-turn weekly readiness check-in (1–10 ruler → feedback → handoff). At readiness ≥7 twice (or early hand-raise) clears `motivation_mode` and hands off to `sms-add-habit`. See §7.6. |
 
 ### SMS Flow
@@ -398,9 +399,9 @@ The shared `_shared/sms.ts` accepts optional `accountSid`, `authToken`, `from` o
 
 **When:** `tracking_followup_time`, or today's last habit with check-ins on if that's later (a habit can't push it past 11pm). Never early; it can go out for 30 minutes, which allows one retry.
 
-**App users** (`messaging_channel = 'app'` with a registered phone): one push a day listing open habits, `type: 'checkoff'`, which opens Today. Nothing is added to Coach, and `habit-sms-response` doesn't ask about the next habit. "Not today" isn't open; a count below its target is. Logged in `sms_followup_log` before sending; the rows are removed if the push fails, so it retries without sending twice or falling back to SMS.
+**App users** (`messaging_channel = 'app'`): one push a day listing open habits, `type: 'checkoff'`, which opens Today. Nothing is added to Coach, and `habit-sms-response` doesn't ask about the next habit. "Not today" isn't open; a count below its target is. Logged in `sms_followup_log` before sending; the rows are removed if the push fails, so it retries without sending twice. With no registered phone, nothing is sent. App users are never texted.
 
-**Text users** (and app users with no registered phone):
+**Text users:**
 1. Get today's habits with tracking enabled, and skip any already logged
 2. **If any habit has a pending followup (sent but unanswered) → skip entire user**
 3. Send followup for the **first** unasked habit only
@@ -504,14 +505,26 @@ Routing & gotchas:
 Users of the native **user** iOS app (in design; coach app is separate) receive Summit's messages
 in-app instead of by SMS — free push instead of paid Twilio, and works for users abroad.
 
-- **Switch:** `profiles.messaging_channel` (`'sms'` default | `'app'`), set by the app via
-  `app-register-device`. Nothing changes for SMS users.
-- **Outbound:** every sender already calls `sendSMS()`; it looks up the recipient's channel. For
-  `'app'` it pushes to each `user_push_tokens` device and logs the row with `channel = 'app'` — **that
+- **Switch:** `profiles.messaging_channel` (`'sms'` default | `'app'`). The iOS app asks; only
+  choosing the app (at sign-in, or later in Coach) calls `app-register-device` with `use_app`.
+  Registering a phone never switches anyone. There's no switch back in the app. To move someone
+  back, they must agree to texts first (`sms_opt_in`), then set `messaging_channel = 'sms'`. Early
+  builds set `sms_opt_in = true` automatically, so don't treat it as proof for those users.
+- **Consent:** `sms_opt_in` is consent for TEXTS only. Automated messages go to anyone on the app,
+  or anyone with `sms_opt_in = true` (`canMessage` / `CAN_MESSAGE_FILTER`). Exception:
+  `send-trial-expiry-sms` still requires `sms_opt_in`, so its offer doesn't reach more app users.
+- **Outbound:** every sender already calls `sendSMS()`; it looks up the recipient's channel by
+  `user_id`. For `'app'` it saves the row with `channel = 'app'`, then pushes to each
+  `user_push_tokens` device — **that
   logged row IS the in-app message** (app reads `sms_messages` + `sms_reminders` like the admin feed).
-  No device, or every push fails → falls back to SMS. Dead tokens (410 / BadDeviceToken) are deleted.
-  App messages are always logged (to `sms_messages` if the caller passed no `logOptions`).
-- **Always SMS:** `payload.channel: 'sms'` (phone verification OTP + opt-in confirmation) and any
+  **Never texted as a backup (2026-12-01):** no device or a failed push still counts as delivered,
+  because the message is in Coach. If it can't be saved, nothing is pushed and `success` is false.
+  If the recipient can't be looked up (after 3 tries), nothing is sent. Saving is now required, so
+  **a new `sent_by_type` needs adding to `sms_messages_sent_by_type_check` first.** With no
+  `user_id` it's a text (a reply to a number we couldn't match). Dead tokens (410 /
+  BadDeviceToken) are deleted.
+- **Always SMS:** `payload.channel: 'sms'` (phone verification OTP + opt-in confirmation, replies to
+  HELP/START texts, replies to crisis texts) and any
   send overriding the Twilio account (lite challenge).
 - **Inbound:** `app-send-message` → `twilio-webhook` (signature check skipped only for
   `x-summit-channel: app` + service-role bearer) → identical routing to SMS (crisis, keywords,
@@ -534,11 +547,10 @@ in-app instead of by SMS — free push instead of paid Twilio, and works for use
 - **SMS compliance text never reaches the app (2026-11-28):** `stripSmsCompliance()` in
   `_shared/sms.ts` removes "Reply STOP to opt out." / "Reply HELP…" / "Msg & data rates may apply." /
   "Msg frequency varies." (en/es/pt-BR) from in-app deliveries, from both the push and the logged row.
-  An SMS fallback sends the original, footer intact. So senders keep appending the footer
+  Texts keep the footer. So senders keep appending the footer
   unconditionally; don't branch on channel in each sender. In twilio-webhook, STOP/UNSUBSCRIBE/HELP/
   START/SUBSCRIBE/YES-opt-in are handled **only for real SMS**. From the app they go to the coach as
-  ordinary words and never touch `sms_opt_in`. App users control delivery with the App/Text switch
-  and iOS notification settings.
+  ordinary words and never touch `sms_opt_in`. App users control notifications in iOS Settings.
 - **Known v1 gap:** non-compliance copy is still SMS-flavoured ("Reply Y or N", "Text ADD").
 
 ### AI Coaching System

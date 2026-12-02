@@ -1,16 +1,18 @@
 /**
  * app-register-device — called by the Summit user iOS app.
  *
- * POST { action: 'register', token, bundleId, environment?: 'production'|'sandbox', channel?: 'app'|'sms' }
+ * POST { action: 'register', token, bundleId, environment?: 'production'|'sandbox' }
  *   Saves the APNs device token for the signed-in user. Done with the service role so a device
  *   that changes hands (sign-out → someone else signs in) is reassigned instead of hitting an
- *   RLS conflict on the token primary key.
- *   channel 'app' switches the user's messages to in-app delivery (and records messaging consent,
- *   sms_opt_in = true, which every automated sender requires). channel 'sms' switches back.
+ *   RLS conflict on the token primary key. Never changes where messages go: early builds sent
+ *   channel: 'app' here automatically, so `channel` is ignored.
+ *
+ * POST { action: 'use_app' }
+ *   The user chose to get their messages in the app. Works before a device is registered.
+ *   Only changes messaging_channel. sms_opt_in is consent for texts, so it's never touched.
  *
  * POST { action: 'unregister', token }
- *   Removes the device (on sign-out). If it was the user's last device, sendSMS falls back to SMS
- *   automatically — no channel change needed.
+ *   Removes the device (on sign-out). Messages keep going to Coach; they're never texted.
  *
  * Auth: the user's Supabase session JWT (gateway verification ON + re-checked here).
  * Deploy: supabase functions deploy app-register-device
@@ -35,6 +37,17 @@ Deno.serve(async (req) => {
 
     const input = await req.json().catch(() => ({}))
     const action = input.action
+
+    if (action === 'use_app') {
+      const { data, error } = await supabase
+        .from('profiles').update({ messaging_channel: 'app' })
+        .eq('id', user.id).is('deleted_at', null)
+        .select('messaging_channel')
+      if (error) throw error
+      if (!data?.length) return json({ error: 'Profile not found' }, 404)
+      return json({ ok: true, channel: 'app' })
+    }
+
     const token = String(input.token || '')
     if (!TOKEN_RE.test(token)) return json({ error: 'Invalid device token' }, 400)
 
@@ -56,13 +69,6 @@ Deno.serve(async (req) => {
       { onConflict: 'token' },
     )
     if (tokenError) throw tokenError
-
-    if (input.channel === 'app' || input.channel === 'sms') {
-      const update: Record<string, unknown> = { messaging_channel: input.channel }
-      if (input.channel === 'app') update.sms_opt_in = true
-      const { error: profileError } = await supabase.from('profiles').update(update).eq('id', user.id)
-      if (profileError) throw profileError
-    }
 
     const { data: profile } = await supabase
       .from('profiles').select('messaging_channel').eq('id', user.id).maybeSingle()

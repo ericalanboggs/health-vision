@@ -79,8 +79,8 @@ export interface AppDevice {
 }
 
 /**
- * The user's phones if their messages go to the app, otherwise []. Throws if the lookup fails,
- * so a database error never looks like "no phone" and sends a text.
+ * The app user's registered phones. [] if there are none, push isn't set up, or they get texts,
+ * so check messaging_channel (not this) to decide between app and text. Throws if the lookup fails.
  */
 export async function appDevices(
   // deno-lint-ignore no-explicit-any -- callers pass clients created with different generics

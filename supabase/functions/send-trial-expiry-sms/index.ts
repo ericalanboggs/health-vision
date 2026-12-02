@@ -37,7 +37,7 @@ serve(async (req) => {
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('id, first_name, phone, trial_ends_at, subscription_status, admin_sms_hold_until')
-      .eq('sms_opt_in', true)
+      .eq('sms_opt_in', true) // Not CAN_MESSAGE_FILTER: don't send this offer to more app users
       .is('deleted_at', null)
       .not('phone', 'is', null)
       .not('trial_ends_at', 'is', null)
@@ -87,7 +87,7 @@ serve(async (req) => {
       const message = `Hey ${firstName}, it's been great having you on Summit! Your trial is wrapping up, so this will be the last text from us until you choose a plan. If you'd like to keep going, use code SUMMIT50 at checkout for 50% off your first month: go.summithealth.app\n\nWe're rooting for you either way.`
 
       const result = await sendSMS(
-        { to: profile.phone, body: message },
+        { to: profile.phone, body: message, automated: true },
         {
           supabase,
           logTable: 'sms_messages',

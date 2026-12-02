@@ -1,7 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail, sendEmailsInBatches, type EmailPayload } from '../_shared/resend.ts'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -16,6 +16,7 @@ interface Profile {
   email: string
   phone: string | null
   sms_opt_in: boolean
+  messaging_channel?: string | null
   created_at: string
 }
 
@@ -507,7 +508,7 @@ serve(async (req) => {
 
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, email, phone, sms_opt_in, created_at, subscription_status, trial_ends_at, admin_sms_hold_until')
+      .select('id, first_name, email, phone, sms_opt_in, messaging_channel, created_at, subscription_status, trial_ends_at, admin_sms_hold_until')
       .eq('profile_completed', true)
       .not('email', 'is', null)
       .is('deleted_at', null)
@@ -673,7 +674,7 @@ serve(async (req) => {
       const usersForDay = usersByDay[smsConfig.day] || []
 
       for (const user of usersForDay) {
-        if (!user.phone || !user.sms_opt_in) continue
+        if (!user.phone || !canMessage(user)) continue
 
         // A coach has taken over this conversation — don't let an automated onboarding
         // nudge step on it. (Emails above still send; the hold is SMS-specific.)
@@ -692,7 +693,7 @@ serve(async (req) => {
         const body = smsConfig.buildBody(firstName)
 
         const smsResult = await sendSMS(
-          { to: user.phone, body },
+          { to: user.phone, body, automated: true },
           { supabase, logTable: 'sms_messages', extra: { user_id: user.id, sent_by_type: smsConfig.smsType } }
         )
 

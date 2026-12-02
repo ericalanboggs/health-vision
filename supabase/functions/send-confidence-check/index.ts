@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { confidenceReplies } from '../_shared/quick_replies.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -61,14 +61,14 @@ serve(async (_req: Request) => {
 
     console.log(`Running Monday confidence check for week of ${mondayStr}`)
 
-    // Get all active users with SMS opt-in, phone, not deleted.
+    // Get all active users we can message (app or texts), with a phone, not deleted.
     // Exclude Motivation Mode users — they're pre-action-stage and get the
     // weekly readiness ruler from send-daily-motivation instead, not the
     // habit-summary confidence check.
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('id, first_name, phone, sms_opt_in, created_at, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
-      .eq('sms_opt_in', true)
+      .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false)
       .not('phone', 'is', null)
       .is('deleted_at', null)
@@ -180,7 +180,7 @@ serve(async (_req: Request) => {
         extra: { user_id: profile.id, sent_by_type: 'confidence_check' },
       }
 
-      const result = await sendSMS({ to: profile.phone, body: message, quickReplies: confidenceReplies() }, logOpts)
+      const result = await sendSMS({ to: profile.phone, body: message, quickReplies: confidenceReplies(), automated: true }, logOpts)
 
       if (result.success) {
         console.log(`\u2713 Confidence check sent to ${profile.id} (${firstName})`)

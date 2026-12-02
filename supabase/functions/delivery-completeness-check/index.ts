@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendEmail } from '../_shared/resend.ts'
+import { CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -80,7 +81,7 @@ serve(async (req) => {
         .from('profiles')
         .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, challenge_type, admin_sms_hold_until')
         .in('id', habitUserIds)
-        .eq('sms_opt_in', true)
+        .or(CAN_MESSAGE_FILTER)
         // Mirror send-sms-reminders exactly: Motivation Mode users are off the
         // action-stage track and never get habit reminders, so they must not be
         // flagged as "missing" here. See send-sms-reminders/index.ts.

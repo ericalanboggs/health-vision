@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { trackYesNoReplies, trackCountReplies } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import {
@@ -267,11 +267,11 @@ serve(async (req) => {
     const now = new Date()
     console.log(`Running habit follow-up check at ${now.toISOString()}`)
 
-    // Get all users with SMS opt-in and tracking_followup_time set
+    // Everyone we can message (app, or agreed to texts) with tracking_followup_time set
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('*')
-      .eq('sms_opt_in', true)
+      .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .not('phone', 'is', null)
       .not('tracking_followup_time', 'is', null)
@@ -360,15 +360,20 @@ serve(async (req) => {
         continue
       }
 
-      // App users get one push that opens Today, instead of questions in Coach.
-      let devices: AppDevice[]
-      try {
-        devices = await appDevices(supabase, profile)
-      } catch (error) {
-        console.error(`User ${profile.id}:`, error)
-        continue // Try again next run rather than falling back to a text.
-      }
-      if (devices.length > 0) {
+      // App users get one push that opens Today, instead of questions in Coach. Never a text:
+      // with no phone registered there's nothing to push to, and Today shows what's open.
+      if (profile.messaging_channel === 'app') {
+        let devices: AppDevice[]
+        try {
+          devices = await appDevices(supabase, profile)
+        } catch (error) {
+          console.error(`User ${profile.id}:`, error)
+          continue // Try again next run.
+        }
+        if (devices.length === 0) {
+          console.log(`User ${profile.id}: No phone to notify, skipping check-off push`)
+          continue
+        }
         const status = await sendCheckoff(
           supabase, profile, devices, habitsWithTracking, trackingConfigs, userLocalTime, now,
         )
@@ -484,6 +489,7 @@ serve(async (req) => {
         {
           to: profile.phone,
           body: message,
+          automated: true,
           quickReplies: trackingConfig.tracking_type === 'boolean'
             ? trackYesNoReplies(profile.preferred_language)
             : trackCountReplies(profile.preferred_language, trackingConfig.metric_target, trackingConfig.metric_unit),

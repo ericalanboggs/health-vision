@@ -7,7 +7,7 @@ import { loadUserContext, formatContextForPrompt } from '../_shared/user_context
 import { SUMMIT_LINKS } from '../_shared/summit_links.ts'
 import { coachKnowledgeBlock, languageDirective } from '../_shared/coach_knowledge.ts'
 import { formatDays, formatTime } from '../_shared/scheduleParse.ts'
-import { appDevices, followupMinutes } from '../_shared/followup.ts'
+import { followupMinutes } from '../_shared/followup.ts'
 
 const COACH_FLAG_EMAIL = 'eric@summithealth.app'
 
@@ -1506,7 +1506,7 @@ async function chainToNextHabit(
   try {
     // App users get one check-off push instead (habit-sms-followup), so never ask the next
     // habit in Coach, even after they answer an older question there.
-    if ((await appDevices(supabase, profile)).length > 0) return
+    if (profile.messaging_channel === 'app') return
 
     // Don't chain followups outside the user's followup window.
     // A late reply (e.g. midnight reply to an 8pm prompt) shouldn't trigger

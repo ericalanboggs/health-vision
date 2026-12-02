@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -67,7 +67,7 @@ serve(async (req) => {
     // Look up user profile
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
-      .select('first_name, phone, sms_opt_in, motivation_mode, admin_sms_hold_until')
+      .select('first_name, phone, sms_opt_in, messaging_channel, motivation_mode, admin_sms_hold_until')
       .eq('id', userId)
       .single()
 
@@ -79,10 +79,10 @@ serve(async (req) => {
       })
     }
 
-    // Only send if user has opted in to SMS and has a phone, and is not in Motivation Mode
+    // Only send if we can message them (app or texts) and they have a phone, and is not in Motivation Mode
     // (Motivation Mode users are off the action-stage track)
     // Skip if a coach has taken over this conversation (admin SMS hold active).
-    if (!profile.sms_opt_in || !profile.phone || profile.motivation_mode || isAdminHoldActive(profile)) {
+    if (!canMessage(profile) || !profile.phone || profile.motivation_mode || isAdminHoldActive(profile)) {
       console.log(`Skipping welcome tour SMS for user ${userId}: sms_opt_in=${profile.sms_opt_in}, phone=${!!profile.phone}, motivation_mode=${profile.motivation_mode}, hold=${isAdminHoldActive(profile)}`)
       return new Response(JSON.stringify({ success: true, skipped: true }), {
         headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
@@ -103,7 +103,7 @@ serve(async (req) => {
       `You can always text me questions, ask for motivation, or just let me know how things are going.\n\n` +
       `This is your space \u2014 use it however helps you most.`
 
-    const result1 = await sendSMS({ to: profile.phone, body: text1 }, logOpts)
+    const result1 = await sendSMS({ to: profile.phone, body: text1, automated: true }, logOpts)
     if (!result1.success) {
       console.error('Failed to send welcome tour text 1:', result1.error)
     }
@@ -116,7 +116,7 @@ serve(async (req) => {
       `One more thing: if your week gets hectic or your habits aren't feeling right, just text BACKUP and I'll help you adjust your plan on the fly. ` +
       `No guilt, no pressure \u2014 just a quick pivot to keep you moving forward.`
 
-    const result2 = await sendSMS({ to: profile.phone, body: text2 }, logOpts)
+    const result2 = await sendSMS({ to: profile.phone, body: text2, automated: true }, logOpts)
     if (!result2.success) {
       console.error('Failed to send welcome tour text 2:', result2.error)
     }
@@ -129,7 +129,7 @@ serve(async (req) => {
       `By the way \u2014 I'm Eric, the coach behind Summit \u26f0\ufe0f. If you'd like to walk through the app together or talk about your goals, I'd love that. ` +
       `Book a free 15-min call anytime: https://cal.com/summit-health/15min`
 
-    const result3 = await sendSMS({ to: profile.phone, body: text3 }, logOpts)
+    const result3 = await sendSMS({ to: profile.phone, body: text3, automated: true }, logOpts)
     if (!result3.success) {
       console.error('Failed to send welcome tour text 3:', result3.error)
     }
@@ -172,7 +172,7 @@ serve(async (req) => {
         habitLines.join('\n') +
         `\n\nHow confident are you in tackling these this week? Reply 1-5 (5 = very confident, 1 = not at all)`
 
-      const result4 = await sendSMS({ to: profile.phone, body: text4 }, logOpts)
+      const result4 = await sendSMS({ to: profile.phone, body: text4, automated: true }, logOpts)
       if (!result4.success) {
         console.error('Failed to send welcome tour text 4:', result4.error)
       }

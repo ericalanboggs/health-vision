@@ -1,10 +1,12 @@
 /**
- * Shared outbound messaging utility.
- * - Channel routing: users with profiles.messaging_channel = 'app' get an APNs push + an
- *   in-app message (the sms_messages / sms_reminders row IS the in-app message) instead of
- *   an SMS. No registered device, or every push fails → falls back to SMS so nothing is lost.
- * - Twilio SMS with exponential backoff on 429 and network errors (1s, 2s, 4s)
- * - Optional logging to sms_messages or sms_reminders table
+ * Shared outbound messaging utility. profiles.messaging_channel decides where a message goes:
+ *   'app': saved to the user's Coach chat first (the sms_messages / sms_reminders row IS the
+ *          in-app message), then a push. NEVER texted as a backup: if there's no phone
+ *          registered or the push fails, the message is still waiting in Coach.
+ *   'sms': Twilio, with exponential backoff on 429 and network errors (1s, 2s, 4s).
+ *
+ * The account always comes from the caller's user_id, never from a phone number. With no
+ * user_id the message is a reply to a text from a number we couldn't match, so it's a text.
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
@@ -24,11 +26,22 @@ export function isAdminHoldActive(profile: { admin_sms_hold_until?: string | nul
   return !!until && new Date(until) > new Date()
 }
 
+/**
+ * Who automated messages may go to: anyone who chose the app, or anyone who agreed to texts.
+ * sms_opt_in is consent for TEXTS only; using the app never requires or changes it.
+ * CAN_MESSAGE_FILTER is the same rule for queries: `.or(CAN_MESSAGE_FILTER)`.
+ */
+export const CAN_MESSAGE_FILTER = 'messaging_channel.eq.app,sms_opt_in.eq.true'
+
+export function canMessage(
+  profile: { messaging_channel?: string | null; sms_opt_in?: boolean | null } | null | undefined,
+): boolean {
+  return profile?.messaging_channel === 'app' || profile?.sms_opt_in === true
+}
+
 const TWILIO_ACCOUNT_SID = Deno.env.get('TWILIO_ACCOUNT_SID')
 const TWILIO_AUTH_TOKEN = Deno.env.get('TWILIO_AUTH_TOKEN')
 const TWILIO_PHONE_NUMBER = Deno.env.get('TWILIO_PHONE_NUMBER')
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
 
 export type MessageChannel = 'sms' | 'app'
 
@@ -41,11 +54,18 @@ export interface SMSPayload {
   mediaUrl?: string
   /**
    * 'auto' (default): route by the recipient's profiles.messaging_channel.
-   * 'sms': always send by SMS — use for phone verification / OTP, which must reach the phone.
+   * 'sms': always send by SMS — use for phone verification / OTP, which must reach the phone,
+   * and for replies that must go back by text (HELP, START, a crisis text).
    * Sends that override the Twilio account (accountSid/from, i.e. the lite challenge) are
    * always SMS.
    */
   channel?: 'auto' | 'sms'
+  /**
+   * Set on every scheduled/automatic send (not on replies or messages a coach writes). Checks
+   * canMessage() again right before sending, in case the user opted out or switched since the
+   * caller loaded their profile. Needs extra.user_id.
+   */
+  automated?: boolean
   /**
    * Reply buttons for the iOS app (see _shared/quick_replies.ts). Shown in the chat and on the
    * lock screen when the message is delivered in-app; ignored for SMS, whose body already says
@@ -70,24 +90,53 @@ export interface SMSResult {
 }
 
 /**
- * Send a message to a user: in-app (push) for app-channel users, otherwise SMS via Twilio
- * with exponential backoff retry. Name kept as sendSMS so the ~22 existing callers don't change.
+ * Send a message to a user, in the app or by SMS (see the top of this file). Name kept as
+ * sendSMS so the ~22 existing callers don't change.
  */
 export async function sendSMS(
   payload: SMSPayload,
   logOptions?: SMSLogOptions,
   maxRetries = 3
 ): Promise<SMSResult> {
-  if (payload.channel !== 'sms' && !payload.accountSid && !payload.from) {
-    try {
-      const appResult = await tryAppDelivery(payload, logOptions)
-      if (appResult) return appResult
-    } catch (err) {
-      // Routing must never block a message — fall through to SMS.
-      console.error('App delivery routing failed, falling back to SMS:', err)
+  const alwaysSms = payload.channel === 'sms' || !!payload.accountSid || !!payload.from
+  if (!alwaysSms) {
+    const userId = logOptions?.extra?.user_id as string | null | undefined
+    if (logOptions && userId) {
+      const recipient = await loadRecipient(logOptions.supabase, userId)
+      // If we can't tell where this person wants messages, don't guess by texting them.
+      if (!recipient) return { success: false, error: 'Could not look up the recipient' }
+      if (payload.automated && (recipient.deleted_at || !canMessage(recipient))) {
+        console.log(`Not sending to ${userId}: account deleted, or no longer agrees to texts`)
+        return { success: false, error: 'Recipient can no longer be messaged' }
+      }
+      if (recipient.messaging_channel === 'app') return await deliverToApp(payload, logOptions, userId)
+    } else if (payload.automated) {
+      return { success: false, error: 'Automated messages need a user_id' }
     }
   }
   return await sendViaTwilio(payload, logOptions, maxRetries)
+}
+
+interface Recipient {
+  messaging_channel: string | null
+  sms_opt_in: boolean | null
+  deleted_at: string | null
+}
+
+/** Null if the profile doesn't exist or still can't be read after three tries. */
+// deno-lint-ignore no-explicit-any -- callers pass clients created with different generics
+async function loadRecipient(supabase: any, userId: string): Promise<Recipient | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(attempt * 300)
+    const { data, error } = await supabase
+      .from('profiles').select('messaging_channel, sms_opt_in, deleted_at').eq('id', userId).maybeSingle()
+    if (!error) {
+      if (!data) console.error(`Not sending: no profile for user ${userId}`)
+      return data
+    }
+    console.error(`Recipient lookup failed for user ${userId}:`, error)
+  }
+  return null
 }
 
 /**
@@ -122,44 +171,47 @@ export function stripSmsCompliance(body: string): string {
 }
 
 /**
- * Deliver to the user app if the recipient is on the 'app' channel and has a working device.
- * Returns null whenever the message should go by SMS instead.
+ * Save the message to Coach, then push. Saved = delivered: a failed push doesn't fail the send
+ * and never becomes a text. If it can't be saved, nothing is pushed, so the caller can retry
+ * without the user seeing it twice.
  */
-async function tryAppDelivery(rawPayload: SMSPayload, logOptions?: SMSLogOptions): Promise<SMSResult | null> {
-  // Same message minus SMS-only compliance text. If routing falls back to SMS, sendSMS sends
-  // the original payload, footer intact.
+async function deliverToApp(
+  rawPayload: SMSPayload,
+  logOptions: SMSLogOptions,
+  userId: string,
+): Promise<SMSResult> {
+  // Same message minus SMS-only compliance text.
   const payload = { ...rawPayload, body: stripSmsCompliance(rawPayload.body) || rawPayload.body }
-  if (!apnsConfigured()) return null
-  // deno-lint-ignore no-explicit-any -- callers pass clients created with different generics
-  const supabase: any = logOptions?.supabase ?? serviceClient()
-  if (!supabase) return null
 
-  // Resolve the recipient. Prefer the caller's user_id; else match by phone (same rule as
-  // twilio-webhook: prefer the non-lite profile when several share a phone).
-  const knownUserId = logOptions?.extra?.user_id as string | undefined
-  let profile: { id: string; messaging_channel: string | null } | null = null
-  if (knownUserId) {
-    const { data } = await supabase
-      .from('profiles').select('id, messaging_channel').eq('id', knownUserId).maybeSingle()
-    profile = data
-  } else {
-    const { data } = await supabase
-      .from('profiles').select('id, messaging_channel, challenge_type')
-      .eq('phone', payload.to).is('deleted_at', null)
-    profile = data?.find((p: any) => p.challenge_type !== 'lite') ?? data?.[0] ?? null
+  let saved = false
+  try {
+    saved = await logSMS(logOptions, payload.to, payload.body, null, 'sent', null, 'app', payload.quickReplies)
+  } catch (err) {
+    console.error('Error saving app message:', err)
   }
-  if (!profile || profile.messaging_channel !== 'app') return null
+  if (!saved) return { success: false, error: 'Could not save the message to Coach', channel: 'app' }
 
-  const { data: devices } = await supabase
-    .from('user_push_tokens').select('token, bundle_id, environment').eq('user_id', profile.id)
+  try {
+    await pushMessage(payload, logOptions.supabase, userId)
+  } catch (err) {
+    console.error(`Push failed for user ${userId}; the message is in Coach:`, err)
+  }
+  return { success: true, channel: 'app' }
+}
+
+// deno-lint-ignore no-explicit-any -- callers pass clients created with different generics
+async function pushMessage(payload: SMSPayload, supabase: any, userId: string): Promise<void> {
+  if (!apnsConfigured()) return
+  const { data: devices, error } = await supabase
+    .from('user_push_tokens').select('token, bundle_id, environment').eq('user_id', userId)
+  if (error) throw new Error(`Device lookup failed: ${error.message}`)
   if (!devices?.length) {
-    console.log(`User ${profile.id} is on the app channel but has no registered device — sending SMS`)
-    return null
+    console.log(`User ${userId} has no registered phone; the message is in Coach`)
+    return
   }
 
-  // Push first, log after: if every push fails we fall back to SMS and must not leave an
-  // orphan "app" row in the thread.
   const results = await sendApnsAlert(
+    // deno-lint-ignore no-explicit-any
     devices.map((d: any) => ({ token: d.token, bundleId: d.bundle_id, environment: d.environment as ApnsEnvironment })),
     {
       aps: {
@@ -175,31 +227,10 @@ async function tryAppDelivery(rawPayload: SMSPayload, logOptions?: SMSLogOptions
 
   const dead = results.filter((r) => r.invalidToken).map((r) => r.token)
   if (dead.length) {
-    const { error } = await supabase.from('user_push_tokens').delete().in('token', dead)
-    if (error) console.error('Error pruning dead push tokens:', error)
+    const { error: pruneError } = await supabase.from('user_push_tokens').delete().in('token', dead)
+    if (pruneError) console.error('Error pruning dead push tokens:', pruneError)
   }
-
-  if (!results.some((r) => r.ok)) {
-    console.log(`All pushes failed for user ${profile.id} — falling back to SMS`)
-    return null
-  }
-
-  // The logged row is what the app shows in the chat, so app messages are ALWAYS logged —
-  // to the caller's table when given, otherwise to sms_messages.
-  try {
-    if (logOptions) {
-      await logSMS(logOptions, payload.to, payload.body, null, 'sent', null, 'app', payload.quickReplies)
-    } else {
-      await logSMS(
-        { supabase, logTable: 'sms_messages', extra: { user_id: profile.id, ...(payload.mediaUrl ? { media_url: payload.mediaUrl } : {}) } },
-        payload.to, payload.body, null, 'sent', null, 'app', payload.quickReplies,
-      )
-    }
-  } catch (err) {
-    console.error('Error logging app message:', err)
-  }
-
-  return { success: true, channel: 'app' }
+  if (!results.some((r) => r.ok)) console.log(`Every push failed for user ${userId}; the message is in Coach`)
 }
 
 /**
@@ -297,7 +328,7 @@ async function sendViaTwilio(
 }
 
 /**
- * Log SMS to the specified table
+ * Log a message to the specified table. Returns false if it couldn't be saved.
  */
 async function logSMS(
   opts: SMSLogOptions,
@@ -308,7 +339,7 @@ async function logSMS(
   errorMsg: string | null,
   channel: MessageChannel = 'sms',
   quickReplies?: QuickReplySet,
-): Promise<void> {
+): Promise<boolean> {
   const { supabase, logTable, extra = {} } = opts
 
   if (logTable === 'sms_messages') {
@@ -329,7 +360,8 @@ async function logSMS(
     if (errorMsg) row.error_message = errorMsg
     const { error } = await supabase.from('sms_messages').insert(row)
     if (error) console.error('Error logging to sms_messages:', error)
-  } else if (logTable === 'sms_reminders') {
+    return !error
+  } else {
     const row: Record<string, unknown> = {
       phone,
       message: body,
@@ -343,14 +375,8 @@ async function logSMS(
     if (errorMsg) row.error_message = errorMsg
     const { error } = await supabase.from('sms_reminders').insert(row)
     if (error) console.error('Error logging to sms_reminders:', error)
+    return !error
   }
-}
-
-let _serviceClient: ReturnType<typeof createClient> | null = null
-function serviceClient(): ReturnType<typeof createClient> | null {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null
-  _serviceClient ??= createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-  return _serviceClient
 }
 
 function truncate(text: string, max: number): string {

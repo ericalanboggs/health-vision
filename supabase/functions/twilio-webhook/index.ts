@@ -78,21 +78,24 @@ function detectCrisisLang(text: string): string | null {
   return null
 }
 
+/** Replies the way they wrote to us: a crisis text is always answered by text. */
 async function sendCrisisSMS(
   to: string,
   lang: string,
+  isAppInbound: boolean,
   // deno-lint-ignore no-explicit-any
   log?: { supabase: any; userId: string; userName: string | null },
-): Promise<void> {
+): Promise<boolean> {
   const result = await sendSMS(
-    { to, body: CRISIS_RESPONSE[lang] || CRISIS_RESPONSE.en },
+    { to, body: CRISIS_RESPONSE[lang] || CRISIS_RESPONSE.en, channel: isAppInbound ? 'auto' : 'sms' },
     log
       ? { supabase: log.supabase, logTable: 'sms_messages', extra: { user_id: log.userId, user_name: log.userName, sent_by_type: 'system' } }
       : undefined,
   )
   if (!result.success) {
-    console.error('Error sending crisis response SMS:', result.error)
+    console.error('Error sending crisis response:', result.error)
   }
+  return result.success
 }
 
 /**
@@ -271,7 +274,12 @@ serve(async (req) => {
 
       // Send crisis resources immediately, in the detected language. Logged through sendSMS
       // (not a separate insert) so an app-channel user gets exactly one in-app copy.
-      await sendCrisisSMS(fromPhone, crisisLang, userId ? { supabase, userId, userName } : undefined)
+      const replied = await sendCrisisSMS(
+        fromPhone, crisisLang, isAppInbound, userId ? { supabase, userId, userName } : undefined,
+      )
+      // In the app, a failed reply must not look like a sent message: the app shows "Not sent"
+      // with a retry. (Twilio always gets a 200 below, so it doesn't resend the text.)
+      if (isAppInbound && !replied) return new Response('Crisis reply failed', { status: 500 })
 
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
@@ -283,9 +291,8 @@ serve(async (req) => {
     const upperBody = messageBody.toUpperCase().trim()
     // STOP/HELP/START are carrier compliance keywords and only mean something over SMS. In the
     // app they're ordinary words ("stop", "help") and go to the coach like any other message;
-    // an app user controls delivery with the App/Text switch and iOS notification settings.
-    // (Without this, typing "stop" in the app would flip sms_opt_in off and silently halt
-    // every automated message, since all senders filter on it.)
+    // an app user controls notifications in iOS Settings.
+    // (Without this, typing "stop" in the app would change their consent to texts.)
     const smsKeyword = isAppInbound ? '' : upperBody
     if (smsKeyword === 'STOP' || smsKeyword === 'UNSUBSCRIBE') {
       console.log(`User ${fromPhone} requested opt-out via SMS`)
@@ -301,7 +308,7 @@ serve(async (req) => {
 
     if (smsKeyword === 'HELP') {
       console.log(`User ${fromPhone} requested help via SMS`)
-      const helpResult = await sendSMS({ to: fromPhone, body: t('help_response', profile?.preferred_language || 'en') })
+      const helpResult = await sendSMS({ to: fromPhone, body: t('help_response', profile?.preferred_language || 'en'), channel: 'sms' })
       if (!helpResult.success) {
         console.error('Error sending HELP response SMS:', helpResult.error)
       }
@@ -338,7 +345,7 @@ serve(async (req) => {
           .eq('id', userId)
         console.log(`Updated user ${userId} sms_opt_in to true`)
         const optInResult = await sendSMS(
-          { to: fromPhone, body: t('optin_confirm', profile?.preferred_language || 'en') },
+          { to: fromPhone, body: t('optin_confirm', profile?.preferred_language || 'en'), channel: 'sms' },
           { supabase, logTable: 'sms_messages', extra: { user_id: userId, sent_by_type: 'system' } }
         )
         if (!optInResult.success) {

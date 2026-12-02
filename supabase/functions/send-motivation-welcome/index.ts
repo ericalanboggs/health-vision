@@ -18,7 +18,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
 
@@ -107,7 +107,7 @@ serve(async (req) => {
 
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('id, first_name, phone, sms_opt_in, deleted_at, motivation_mode, motivation_prompt, preferred_language, admin_sms_hold_until')
+    .select('id, first_name, phone, sms_opt_in, messaging_channel, deleted_at, motivation_mode, motivation_prompt, preferred_language, admin_sms_hold_until')
     .eq('id', userId)
     .single()
 
@@ -117,9 +117,9 @@ serve(async (req) => {
     })
   }
 
-  // Guards: only motivation-mode users with a usable, opted-in phone.
+  // Guards: only motivation-mode users with a phone, on the app or opted in to texts.
   // Skip if a coach has taken over this conversation (admin SMS hold active).
-  if (!profile.motivation_mode || profile.deleted_at || !profile.phone || profile.sms_opt_in === false || isAdminHoldActive(profile)) {
+  if (!profile.motivation_mode || profile.deleted_at || !profile.phone || !canMessage(profile) || isAdminHoldActive(profile)) {
     return new Response(JSON.stringify({ skipped: 'ineligible (mode/phone/opt-in)' }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
@@ -142,7 +142,7 @@ serve(async (req) => {
   const focus = await distillFocus(profile.motivation_prompt || '', lang)
   const body = t('motivation_welcome', lang, { focus })
 
-  const result = await sendSMS({ to: profile.phone, body }, {
+  const result = await sendSMS({ to: profile.phone, body, automated: true }, {
     supabase,
     logTable: 'sms_messages',
     extra: { user_id: userId, user_name: profile.first_name || null, sent_by_type: 'motivation_welcome' },

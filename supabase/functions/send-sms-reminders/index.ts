@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
 
@@ -392,12 +392,12 @@ serve(async (req) => {
     const userIds = [...new Set(habitsWithTime.map((h: Habit) => h.user_id))]
     console.log('User IDs with habits today:', userIds)
     
-    // Get user profiles with SMS consent
+    // Get user profiles we can message (app or texts)
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
       .select('*')
       .in('id', userIds)
-      .eq('sms_opt_in', true)
+      .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
 
@@ -553,7 +553,7 @@ serve(async (req) => {
       console.log(`Message length: ${message.length} characters (${sortedHabits.length} habits)`)
 
       const smsResult = await sendSMS(
-        { to: profile.phone, body: message },
+        { to: profile.phone, body: message, automated: true },
         {
           supabase,
           logTable: 'sms_reminders',

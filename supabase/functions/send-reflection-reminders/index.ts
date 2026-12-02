@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS as _sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS as _sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
@@ -17,7 +17,7 @@ async function sendSMS(
   userName?: string
 ) {
   return _sendSMS(
-    { to, body: message },
+    { to, body: message, automated: true },
     {
       supabase,
       logTable: 'sms_messages',
@@ -359,11 +359,11 @@ serve(async (req) => {
       )
     }
 
-    // Get all users with SMS consent + active subscription
+    // Get all users we can message (app or texts) + active subscription
     let profilesQuery = supabase
       .from('profiles')
       .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until')
-      .eq('sms_opt_in', true)
+      .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
     if (onDemandUserId) profilesQuery = profilesQuery.eq('id', onDemandUserId)

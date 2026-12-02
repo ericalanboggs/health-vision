@@ -1,6 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
-import { sendSMS, isAdminHoldActive } from '../_shared/sms.ts'
+import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -136,7 +136,7 @@ serve(async (req) => {
     console.log(`=== Weekly Synthesis SMS ===`)
     console.log(`Week starting: ${mondayStr}, Today: ${todayStr}`)
 
-    // Find eligible users: sms_opt_in, has phone, not deleted, has at least 1 entry this week
+    // Find eligible users: can be messaged (app or texts), has phone, not deleted, has at least 1 entry this week
     const { data: usersWithEntries, error: entriesError } = await supabase
       .from('habit_tracking_entries')
       .select('user_id')
@@ -165,7 +165,7 @@ serve(async (req) => {
       .from('profiles')
       .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, admin_sms_hold_until')
       .in('id', uniqueUserIds)
-      .eq('sms_opt_in', true)
+      .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
       .not('phone', 'is', null)
@@ -320,7 +320,7 @@ serve(async (req) => {
       console.log(`User ${firstName} (${userId}): "${synthesisMessage}" (${synthesisMessage.length} chars)`)
 
       const smsResult = await sendSMS(
-        { to: profile.phone, body: synthesisMessage },
+        { to: profile.phone, body: synthesisMessage, automated: true },
         {
           supabase,
           logTable: 'sms_messages',
