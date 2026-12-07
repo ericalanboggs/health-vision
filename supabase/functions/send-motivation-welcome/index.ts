@@ -21,6 +21,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
+import { aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -32,9 +33,9 @@ const corsHeaders = {
 }
 
 /** Distill the free-text steering prompt into a short focus phrase for the welcome SMS. */
-async function distillFocus(steeringPrompt: string, lang = 'en'): Promise<string> {
+async function distillFocus(steeringPrompt: string, lang = 'en', useAI = true): Promise<string> {
   const fallback = t('motivation_welcome_focus_fallback', lang)
-  if (!OPENAI_API_KEY || !steeringPrompt?.trim()) return fallback
+  if (!OPENAI_API_KEY || !useAI || !steeringPrompt?.trim()) return fallback
   try {
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -107,7 +108,7 @@ serve(async (req) => {
 
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('id, first_name, phone, sms_opt_in, messaging_channel, deleted_at, motivation_mode, motivation_prompt, preferred_language, admin_sms_hold_until')
+    .select('id, first_name, phone, sms_opt_in, messaging_channel, ai_consent_at, deleted_at, motivation_mode, motivation_prompt, preferred_language, admin_sms_hold_until')
     .eq('id', userId)
     .single()
 
@@ -139,7 +140,8 @@ serve(async (req) => {
   }
 
   const lang = profile.preferred_language || 'en'
-  const focus = await distillFocus(profile.motivation_prompt || '', lang)
+  // App members who haven't agreed to AI get the plain focus phrase.
+  const focus = await distillFocus(profile.motivation_prompt || '', lang, aiAllowed(profile))
   const body = t('motivation_welcome', lang, { focus })
 
   const result = await sendSMS({ to: profile.phone, body, automated: true }, {

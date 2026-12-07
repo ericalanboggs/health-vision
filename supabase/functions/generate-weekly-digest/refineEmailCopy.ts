@@ -6,6 +6,8 @@ export async function refineEmailCopy(
   emailMarkdown: string,
   openaiApiKey: string
 ): Promise<string> {
+  // No key (an app member who hasn't agreed to AI): send the draft as written.
+  if (!openaiApiKey) return emailMarkdown
   console.log('Refining email copy for natural voice...')
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {

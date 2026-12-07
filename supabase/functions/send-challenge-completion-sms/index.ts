@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, canMessage } from '../_shared/sms.ts'
 import { forbidden, isServiceRoleJwt } from '../_shared/inbound.ts'
+import { aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -99,7 +100,7 @@ serve(async (req: Request) => {
         // Get user profile
         const { data: profile } = await supabase
           .from('profiles')
-          .select('first_name, phone, sms_opt_in, messaging_channel, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
+          .select('first_name, phone, sms_opt_in, messaging_channel, ai_consent_at, subscription_status, trial_ends_at, deleted_at, admin_sms_hold_until')
           .eq('id', enrollment.user_id)
           .maybeSingle()
 
@@ -148,9 +149,9 @@ serve(async (req: Request) => {
         const firstName = profile.first_name || 'there'
         const challengeUrl = `${FRONTEND_URL}/challenges/${enrollment.challenge_slug}`
 
-        // Generate AI congratulations message
+        // Generate AI congratulations message (only with the member's OK; else the fallback)
         let congratsMessage = ''
-        try {
+        if (OPENAI_API_KEY && aiAllowed(profile)) try {
           const aiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
             method: 'POST',
             headers: {

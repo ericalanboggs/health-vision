@@ -3,7 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
 import { t } from '../_shared/i18n.ts'
-import { hasAccess } from '../_shared/access.ts'
+import { hasAccess, aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -26,6 +26,8 @@ interface Profile {
   sms_opt_in: boolean
   timezone: string
   sms_conversational?: boolean
+  messaging_channel?: string | null
+  ai_consent_at?: string | null
 }
 
 interface VisionData {
@@ -145,7 +147,8 @@ async function generateConversationalReminder(
   firstName: string,
   habits: { name: string; time: string }[],
   visionData: VisionData,
-  lang = 'en'
+  lang = 'en',
+  useAI = true
 ): Promise<string> {
   const habitCount = habits.length
   const habitNames = habits.map(h => h.name).join(', ')
@@ -159,7 +162,8 @@ async function generateConversationalReminder(
     return `Morning. On the docket: ${list}. First up at ${firstHabitTime}.`
   }
 
-  if (!OPENAI_API_KEY) return fallback()
+  // No AI without the member's OK (app members), or without a key: the plain version.
+  if (!OPENAI_API_KEY || !useAI) return fallback()
 
   try {
     const prompt = `Write a brief SMS reminder in the Summit Coach voice for ${firstName}.
@@ -234,7 +238,8 @@ async function generatePersonalizedMessage(
   firstName: string,
   habits: { name: string; time: string }[],
   visionData: VisionData,
-  lang = 'en'
+  lang = 'en',
+  useAI = true
 ): Promise<string> {
   const habitCount = habits.length
   const habitNames = habits.map(h => h.name).join(', ')
@@ -252,8 +257,8 @@ async function generatePersonalizedMessage(
   }
 
   // Fallback if OpenAI is not configured
-  if (!OPENAI_API_KEY) {
-    console.log('OpenAI not configured, using fallback with smart emojis')
+  if (!OPENAI_API_KEY || !useAI) {
+    console.log(useAI ? 'OpenAI not configured, using fallback with smart emojis' : 'No AI consent, using fallback')
     return generateFallback()
   }
 
@@ -542,9 +547,11 @@ serve(async (req) => {
       // Branch on per-user conversational flag (Phase 1 dogfood)
       const isConversational = profile.sms_conversational === true
       const lang = profile.preferred_language || 'en'
+      // App members who haven't agreed to AI get the plain version (nothing sent to OpenAI).
+      const useAI = aiAllowed(profile)
       const personalizedMessage = isConversational
-        ? await generateConversationalReminder(firstName, habitsForMessage, visionData, lang)
-        : await generatePersonalizedMessage(firstName, habitsForMessage, visionData, lang)
+        ? await generateConversationalReminder(firstName, habitsForMessage, visionData, lang, useAI)
+        : await generatePersonalizedMessage(firstName, habitsForMessage, visionData, lang, useAI)
 
       // Add opt-out footer
       const message = `${personalizedMessage} ${t('compliance_stop_footer', lang)}`

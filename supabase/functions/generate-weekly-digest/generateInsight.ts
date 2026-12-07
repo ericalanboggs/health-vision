@@ -24,6 +24,8 @@ export async function generateInsight(
 
   // Determine milestone based on week number
   const milestoneText = getMilestone(context.week_number, context.all_reflections.length)
+  // No key (an app member who hasn't agreed to AI): nothing goes to OpenAI.
+  if (!openaiApiKey) return plainInsight(context, milestoneText)
 
   const prompt = `You are a supportive health coach reviewing a user's journey. Analyze their reflections and vision to generate a personal insight.
 
@@ -110,16 +112,20 @@ Keep the tone warm, curious, and encouraging. Use "you" language. Avoid being pr
 
   } catch (error) {
     console.error('Error generating insight:', error)
-    // Return a fallback insight
-    return {
-      observation: context.all_reflections.length > 0
-        ? "Looking at your reflections, you're building self-awareness about what works for you. That's the foundation of lasting change."
-        : "You're at the beginning of your journey. Each week you'll learn more about what works for you.",
-      connection_to_vision: context.vision?.visionStatement
-        ? `Every small step is moving you toward: ${context.vision.visionStatement.toLowerCase()}`
-        : null,
-      milestone: milestoneText,
-    }
+    return plainInsight(context, milestoneText)
+  }
+}
+
+/** The insight without AI: used when OpenAI fails, or for members who haven't agreed to AI. */
+function plainInsight(context: UserContext, milestoneText: string | null): PersonalInsight {
+  return {
+    observation: context.all_reflections.length > 0
+      ? "Looking at your reflections, you're building self-awareness about what works for you. That's the foundation of lasting change."
+      : "You're at the beginning of your journey. Each week you'll learn more about what works for you.",
+    connection_to_vision: context.vision?.visionStatement
+      ? `Every small step is moving you toward: ${context.vision.visionStatement.toLowerCase()}`
+      : null,
+    milestone: milestoneText,
   }
 }
 

@@ -3,7 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { trackYesNoReplies, trackCountReplies } from '../_shared/quick_replies.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
-import { hasAccess } from '../_shared/access.ts'
+import { hasAccess, aiAllowed } from '../_shared/access.ts'
 import {
   appDevices, followupMinutes, inFollowupWindow, isStillOpen, savedFollowupMinutes, sendCheckoffPush,
   type AppDevice,
@@ -469,7 +469,8 @@ serve(async (req) => {
         ? `Hi ${firstName}! Did you complete "${trackingConfig.habit_name}" today? Reply Y or N`
         : `Hi ${firstName}! How many ${trackingConfig.metric_unit || 'units'} for "${trackingConfig.habit_name}" today? Reply with a number`
 
-      if (profile.sms_conversational === true) {
+      // AI-written only with the member's OK (app members); otherwise the template.
+      if (profile.sms_conversational === true && aiAllowed(profile)) {
         message = await generateConversationalFollowup(
           firstName,
           trackingConfig.habit_name,

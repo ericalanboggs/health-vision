@@ -37,6 +37,7 @@ import { loadUserContext } from '../_shared/user_context.ts'
 import { coachKnowledgeBlock, languageDirective } from '../_shared/coach_knowledge.ts'
 import { YouTubeAPI } from '../generate-weekly-digest/youtubeApi.ts'
 import { TavilyAPI } from './tavilyApi.ts'
+import { aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -575,7 +576,7 @@ serve(async (req) => {
   // Target one user (admin/retune) or all motivation_mode users (cron).
   let query = supabase
     .from('profiles')
-    .select('id, motivation_prompt, motivation_cadence, timezone, motivation_pref, preferred_language')
+    .select('id, motivation_prompt, motivation_cadence, timezone, motivation_pref, preferred_language, messaging_channel, ai_consent_at')
     .eq('motivation_mode', true)
   if (body.userId) query = query.eq('id', body.userId)
 
@@ -588,6 +589,13 @@ serve(async (req) => {
 
   const results = []
   for (const profile of users || []) {
+    // The batch is written by AI from what they asked for. App members who haven't agreed to
+    // AI get no new batch until they do (the app asks the next time they use an AI feature).
+    if (!aiAllowed(profile)) {
+      console.log(`[${profile.id}] skipped: no AI consent`)
+      results.push({ userId: profile.id, status: 'skipped_no_ai_consent' })
+      continue
+    }
     try {
       results.push(await buildBatchForUser(supabase, youtube, tavily, profile as any, !!body.regenerate, !!body.retune))
     } catch (e) {

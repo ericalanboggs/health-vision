@@ -1,7 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
-import { hasAccess } from '../_shared/access.ts'
+import { hasAccess, aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -47,10 +47,12 @@ async function generateSynthesis(
   firstName: string,
   highlightHabit: { name: string; isNew: boolean },
   visionStatement: string | null,
+  useAI = true,
 ): Promise<string> {
   const fallback = `${firstName}, you kept showing up for ${highlightHabit.name} this week. That matters.`
 
-  if (!OPENAI_API_KEY) return fallback
+  // No key, or an app member who hasn't agreed to AI: the plain version.
+  if (!OPENAI_API_KEY || !useAI) return fallback
 
   const systemPrompt = `You are Summit, a friend and health coach texting someone on Friday. One SMS, plain text, under 250 characters.
 
@@ -164,7 +166,7 @@ serve(async (req) => {
     // Get profiles for eligible users
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, early_access, admin_sms_hold_until')
+      .select('id, first_name, phone, sms_opt_in, timezone, subscription_status, trial_ends_at, early_access, admin_sms_hold_until, messaging_channel, ai_consent_at')
       .in('id', uniqueUserIds)
       .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
@@ -314,7 +316,7 @@ serve(async (req) => {
       const highlightHabit = pickHighlightHabit(habitSummaries)
       const visionStatement = visionMap.get(userId) || null
 
-      const synthesisMessage = await generateSynthesis(firstName, highlightHabit, visionStatement)
+      const synthesisMessage = await generateSynthesis(firstName, highlightHabit, visionStatement, aiAllowed(profile))
 
       console.log(`User ${firstName} (${userId}): "${synthesisMessage}" (${synthesisMessage.length} chars)`)
 

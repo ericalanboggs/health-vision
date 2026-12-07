@@ -9,6 +9,7 @@ import { assembleMarkdown, generateSubject } from './assembleMarkdown.ts'
 import { refineEmailCopy } from './refineEmailCopy.ts'
 import { DigestOutput } from './types.ts'
 import { identifyCaller } from '../_shared/caller.ts'
+import { aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -85,9 +86,16 @@ serve(async (req) => {
     console.log('Step 2: Normalizing reflection signals...')
     context.reflection_signals = normalizeReflection(context.reflection)
 
+    // App members who haven't agreed to AI get a plain digest: every AI step below skips
+    // OpenAI when given an empty key.
+    const { data: consentRow } = await supabase
+      .from('profiles').select('messaging_channel, ai_consent_at').eq('id', user_id).maybeSingle()
+    const aiKey = aiAllowed(consentRow) ? OPENAI_API_KEY! : ''
+    if (!aiKey) console.log('No AI consent: building the digest without OpenAI')
+
     // Step 3: Generate weekly focus with OpenAI
     console.log('Step 3: Generating weekly focus...')
-    const focus = await generateWeeklyFocus(context, OPENAI_API_KEY!)
+    const focus = await generateWeeklyFocus(context, aiKey)
 
     // Step 3.5: Load past recommendations to avoid duplicates
     console.log('Step 3.5: Loading past recommendations to avoid duplicates...')
@@ -125,14 +133,14 @@ serve(async (req) => {
 
     // Step 4: Generate personalized content recommendations
     console.log('Step 4: Generating personalized content recommendations...')
-    const contentEngine = new ContentRecommendationEngine(YOUTUBE_API_KEY!, OPENAI_API_KEY!, SPOTIFY_CLIENT_ID!, SPOTIFY_CLIENT_SECRET!)
+    const contentEngine = new ContentRecommendationEngine(YOUTUBE_API_KEY!, aiKey, SPOTIFY_CLIENT_ID!, SPOTIFY_CLIENT_SECRET!)
     contentEngine.setExcludedVideoIds(pastVideoIds)
     contentEngine.setExcludedEpisodeIds(pastEpisodeIds)
     const recommendations = await contentEngine.generateRecommendations(context)
 
     // Step 5: Generate personal insight ("What I Noticed")
     console.log('Step 5: Generating personal insight...')
-    const insight = await generateInsight(context, OPENAI_API_KEY!)
+    const insight = await generateInsight(context, aiKey)
     const reflectionPrompt = getReflectionPrompt(context)
 
     // Step 6: Assemble email markdown
@@ -141,7 +149,7 @@ serve(async (req) => {
 
     // Step 7: Refine email copy for natural voice
     console.log('Step 7: Refining email copy...')
-    const emailMarkdown = await refineEmailCopy(draftMarkdown, OPENAI_API_KEY!)
+    const emailMarkdown = await refineEmailCopy(draftMarkdown, aiKey)
     const subject = generateSubject(context, focus)
 
     // Step 8: Create digest output

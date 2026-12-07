@@ -7,6 +7,8 @@ export async function generateWeeklyFocus(
   context: UserContext,
   openaiApiKey: string
 ): Promise<WeeklyFocus> {
+  // No key (an app member who hasn't agreed to AI): a plain focus, nothing sent to OpenAI.
+  if (!openaiApiKey) return plainFocus(context)
   console.log('Generating weekly focus with OpenAI...')
 
   const hasHabits = context.habits && context.habits.length > 0
@@ -117,5 +119,16 @@ Keep it practical and actionable.`
   } catch (error) {
     console.error('Error generating weekly focus:', error)
     throw error
+  }
+}
+
+/** The week's focus without AI: built only from their own habit names. */
+export function plainFocus(context: UserContext): WeeklyFocus {
+  const first = context.habits?.[0]?.habit_name
+  return {
+    theme: first ? `Keep showing up for ${first.toLowerCase()}` : 'Start small and keep showing up',
+    patterns_to_reinforce: [],
+    top_blockers: [],
+    strategies: [],
   }
 }

@@ -2,7 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { sendSMS as _sendSMS, isAdminHoldActive, CAN_MESSAGE_FILTER } from '../_shared/sms.ts'
 import { languageDirective } from '../_shared/coach_knowledge.ts'
-import { hasAccess } from '../_shared/access.ts'
+import { hasAccess, aiAllowed } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -201,13 +201,14 @@ async function generateOpener(
   habits: HabitSummary[],
   _hasTracking: boolean,
   challengeContext: { slug: string; week: number } | null,
-  lang = 'en'
+  lang = 'en',
+  useAI = true
 ): Promise<string> {
   const tracked = habits.filter(h => h.tracked)
   const untracked = habits.filter(h => !h.tracked)
 
-  // ── Fallback (no API key) ────────────────────────────────────
-  if (!OPENAI_API_KEY) {
+  // ── Fallback (no API key, or an app member who hasn't agreed to AI) ──
+  if (!OPENAI_API_KEY || !useAI) {
     return safeOpener(firstName, habits)
   }
 
@@ -363,7 +364,7 @@ serve(async (req) => {
     // Get all users we can message (app or texts) + active subscription
     let profilesQuery = supabase
       .from('profiles')
-      .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, early_access, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until')
+      .select('id, first_name, last_name, phone, sms_opt_in, subscription_status, trial_ends_at, early_access, timezone, challenge_type, created_at, preferred_language, admin_sms_hold_until, messaging_channel, ai_consent_at')
       .or(CAN_MESSAGE_FILTER)
       .eq('motivation_mode', false) // Motivation Mode users are off the action-stage track
       .is('deleted_at', null)
@@ -475,7 +476,8 @@ serve(async (req) => {
         weekData.habits,
         weekData.hasTracking,
         weekData.challengeContext,
-        profile.preferred_language || 'en'
+        profile.preferred_language || 'en',
+        aiAllowed(profile),
       )
 
       // Send the opener SMS
