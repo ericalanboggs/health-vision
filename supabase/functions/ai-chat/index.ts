@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { reportOpenAIStatus, isOpenAIAccountError } from '../_shared/ops_alerts.ts'
+import { aiAllowed, AI_CONSENT_REQUIRED } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -55,6 +56,16 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ error: 'messages array is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // App members must have agreed to AI first (see _shared/access.ts aiAllowed).
+    const { data: profile } = await supabase
+      .from('profiles').select('messaging_channel, ai_consent_at').eq('id', user.id).maybeSingle()
+    if (!aiAllowed(profile)) {
+      return new Response(
+        JSON.stringify(AI_CONSENT_REQUIRED),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 

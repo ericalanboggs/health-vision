@@ -19,6 +19,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { forwardHeaders } from '../_shared/inbound.ts'
+import { aiAllowed, AI_CONSENT_REQUIRED } from '../_shared/access.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -44,7 +45,7 @@ Deno.serve(async (req) => {
 
     const { data: profile } = await supabase
       .from('profiles')
-      .select('id, phone, messaging_channel, deleted_at')
+      .select('id, phone, messaging_channel, deleted_at, ai_consent_at')
       .eq('id', user.id)
       .maybeSingle()
     if (!profile || profile.deleted_at) return json({ error: 'Profile not found' }, 404)
@@ -52,6 +53,9 @@ Deno.serve(async (req) => {
     if (!profile.phone) return json({ error: 'Add a phone number to your profile to message Summit' }, 409)
     // Replies route by channel; on 'sms' they'd go to the phone, not back into the app.
     if (profile.messaging_channel !== 'app') return json({ error: 'In-app messaging is not turned on' }, 409)
+    // Coach replies are written by AI, so the member must have agreed first. The app asks
+    // before sending; this catches older builds and lock-screen replies.
+    if (!aiAllowed(profile)) return json(AI_CONSENT_REQUIRED, 403)
 
     const since = new Date(Date.now() - RATE_LIMIT.windowMinutes * 60_000).toISOString()
     const { count } = await supabase

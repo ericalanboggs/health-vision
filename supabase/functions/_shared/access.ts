@@ -11,6 +11,23 @@ export interface AccessProfile {
   trial_ends_at?: string | null
   early_access?: boolean | null
   messaging_channel?: string | null
+  ai_consent_at?: string | null
+}
+
+/**
+ * Whether Summit may send this member's data to OpenAI. App members agree in the app first
+ * (Apple requires permission before personal data goes to a third-party AI); until they do,
+ * AI features ask, and the server refuses. Text and web members aren't asked in the app, so
+ * they're unaffected.
+ */
+export function aiAllowed(p: AccessProfile | null | undefined): boolean {
+  return p?.messaging_channel !== 'app' || !!p?.ai_consent_at
+}
+
+/** The error body for "agree to AI first"; the iOS app shows its consent screen on it. */
+export const AI_CONSENT_REQUIRED = {
+  error: 'ai_consent_required',
+  message: 'Summit needs your OK before using AI. Open the Summit app to review and agree.',
 }
 
 export function hasAccess(p: AccessProfile | null | undefined): boolean {
