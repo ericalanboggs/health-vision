@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.0'
 import { PDFDocument, StandardFonts, rgb, PDFFont, PDFPage } from 'https://esm.sh/pdf-lib@1.17.1'
 import fontkit from 'https://esm.sh/@pdf-lib/fontkit@1.1.1'
+import { isInternalCall, isServiceRoleJwt } from '../_shared/inbound.ts'
 
 type PDFColor = ReturnType<typeof rgb>
 
@@ -10,6 +11,9 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!
 const RESEND_FROM_EMAIL = Deno.env.get('RESEND_FROM_EMAIL') || 'Summit <hello@summithealth.app>'
 const FRONTEND_URL = Deno.env.get('FRONTEND_URL') || 'https://go.summithealth.app'
+const ADMIN_EMAILS = (Deno.env.get('ADMIN_EMAILS') || 'eric.alan.boggs@gmail.com,eric@summithealth.app')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
 
 const CHALLENGES: Record<string, { title: string; focusAreas: { week: number; title: string; slug: string }[] }> = {
   'stress-free': {
@@ -124,6 +128,21 @@ serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
   try {
+    // Deploy with verify_jwt ON: the gateway checks the token's signature, which
+    // isServiceRoleJwt relies on. Allowed: our own functions or a cron (service role), or an
+    // admin from the web admin page. Anyone else could read a member's habits as a PDF or
+    // email them one.
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    if (!isInternalCall(req) && !isServiceRoleJwt(req)) {
+      const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+      if (!token) return json({ success: false, error: 'Unauthorized' }, 401)
+      const { data: { user }, error: authError } = await supabase.auth.getUser(token)
+      if (authError || !user) return json({ success: false, error: 'Unauthorized' }, 401)
+      if (!ADMIN_EMAILS.includes(user.email?.toLowerCase() || '')) {
+        return json({ success: false, error: 'Forbidden' }, 403)
+      }
+    }
+
     const body = await req.json().catch(() => ({}))
     const {
       userId: inputUserId,
@@ -137,8 +156,6 @@ serve(async (req: Request) => {
       inputDelivery === 'download' || inputDelivery === 'both' ? inputDelivery : 'email'
     const shouldEmail = delivery === 'email' || delivery === 'both'
     const shouldReturnPdf = delivery === 'download' || delivery === 'both'
-
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
     let userId = inputUserId
     if (!userId && inputEmail) {
