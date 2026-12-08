@@ -20,7 +20,15 @@ interface Profile {
   sms_opt_in: boolean
   messaging_channel?: string | null
   early_access?: boolean | null
+  motivation_mode?: boolean | null
   created_at: string
+}
+
+/** Days 2-7 walk through the action track (vision, habits, reflection, digest). Motivation
+ *  Mode members are off that track, so they get none of it; trial-ending notes still apply. */
+const WELCOME_WEEK_LAST_DAY = 7
+function skipsWelcomeWeek(user: Profile, day: number): boolean {
+  return !!user.motivation_mode && day <= WELCOME_WEEK_LAST_DAY
 }
 
 // ─── Shared email chrome ───────────────────────────────────────────────
@@ -517,7 +525,7 @@ serve(async (req) => {
 
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('id, first_name, email, phone, sms_opt_in, messaging_channel, created_at, subscription_status, trial_ends_at, early_access, admin_sms_hold_until')
+      .select('id, first_name, email, phone, sms_opt_in, messaging_channel, created_at, subscription_status, trial_ends_at, early_access, motivation_mode, admin_sms_hold_until')
       .eq('profile_completed', true)
       .not('email', 'is', null)
       .is('deleted_at', null)
@@ -591,6 +599,7 @@ serve(async (req) => {
       for (const user of usersForDay) {
         // Testers aren't on a trial: no trial-ending emails, and no trial P.S. lines.
         if (user.early_access && dayConfig.day >= 13) continue
+        if (skipsWelcomeWeek(user, dayConfig.day)) continue
         const key = `${user.id}:${dayConfig.emailType}`
         if (sentSet.has(key)) {
           console.log(`Skipping ${user.email} - ${dayConfig.emailType} already sent`)
@@ -685,6 +694,7 @@ serve(async (req) => {
 
       for (const user of usersForDay) {
         if (!user.phone || !canMessage(user)) continue
+        if (skipsWelcomeWeek(user, smsConfig.day)) continue
 
         // A coach has taken over this conversation — don't let an automated onboarding
         // nudge step on it. (Emails above still send; the hold is SMS-specific.)
