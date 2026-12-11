@@ -282,6 +282,116 @@ function buildDay7Html(firstName: string): string {
   return wrapEmail('Your First Week with Summit', body)
 }
 
+// ─── App members (messaging_channel = 'app') ─────────────────────────
+// The web emails above link to web pages; app members set up in the iOS app and may have no
+// web login, so their versions point to the right place in the app instead. No trial lines:
+// app members never hear about pricing (see _shared/access.ts).
+
+function isAppMember(user: Profile): boolean {
+  return user.messaging_channel === 'app'
+}
+
+function appNote(text: string): string {
+  return paragraph(`<strong>In the Summit app:</strong> ${text}`)
+}
+
+function buildDay2AppHtml(firstName: string): string {
+  const body = [
+    heading(`${firstName}, let's talk about your vision`),
+    paragraph(`Too often, we jump into habits and routines without understanding <em>why</em> we truly want to change. That's where most wellness plans fall apart — not from lack of effort, but from lack of clarity.`),
+    subheading('Why vision matters'),
+    bulletList([
+      `<strong>It becomes your foundation.</strong> Your vision is the starting point for everything that follows.`,
+      `<strong>It becomes motivational.</strong> The clearer a picture you paint of where you want to be, the more it pulls you forward on hard days.`,
+      `<strong>It helps us help you.</strong> Summit uses your vision to suggest habits and shape how it coaches you.`,
+      `<strong>It's sacred.</strong> Your vision belongs to you. We respect it and protect it.`,
+    ]),
+    appNote(`your vision is at the top of <strong>Today</strong>. Tap it to read it, or tap <strong>Edit</strong> to add how you want to feel and why it matters.`),
+  ].join('')
+  return wrapEmail('Why We Start with Vision', body)
+}
+
+function buildDay3AppHtml(firstName: string): string {
+  const body = [
+    heading(`${firstName}, let's talk about your habits`),
+    paragraph(`Habits in Summit are built around <strong>your reality</strong> — what you want to work on, when you're available, and how much time you have.`),
+    subheading('How habits work in Summit'),
+    bulletList([
+      `<strong>A few at a time.</strong> Up to five habits, to keep you from burning out. This is about incremental growth, not an unrealistic daily checklist.`,
+      `<strong>Check off or count.</strong> Tap a habit on Today when it's done, or count it (glasses, minutes, steps). Progress is also in your awareness, not just the numbers.`,
+      `<strong>Reminders before your first habit.</strong> Summit reminds you once a day, shortly before your first habit, and checks in in the evening if something's still open.`,
+      `<strong>Ideas when you want them.</strong> Ask for habit ideas based on your vision and the time you have.`,
+    ]),
+    appNote(`open the <strong>Habits</strong> tab to add, change days and times, or archive a habit.`),
+  ].join('')
+  return wrapEmail('Habits in Summit', body)
+}
+
+function buildDay4AppHtml(firstName: string): string {
+  const body = [
+    heading('Pivoting, aka reality'),
+    paragraph(`Hi ${firstName} — let's be honest: sometimes we bite off more than we can chew. That's not failure. That's life.`),
+    paragraph(`Summit is built for adaptation, not perfection. Here's how you can adjust when things aren't working:`),
+    bulletList([
+      `<strong>Change your habits anytime.</strong> In the Habits tab, adjust days and times, or archive what isn't fitting right now. The best habit is the one you'll actually do.`,
+      `<strong>Tell Coach.</strong> Message Summit in the <strong>Coach</strong> tab — what's getting in the way, or what you'd like to change — and it'll help you adjust your plan.`,
+      `<strong>Skip a day.</strong> Missed one? Skip it on Today. A fresh start tomorrow.`,
+    ]),
+    paragraph(`The ability to pivot — not the ability to be perfect — is what separates people who build lasting habits from people who give up.`),
+    spacer(10),
+    divider(),
+    subheading('Meet your coach'),
+    paragraph(`Summit isn't just an app — there's a real person behind it. I'm Eric, and I built Summit because I went through my own health transformation. If you'd like to talk through your plan, get advice on what habits to focus on, or just say hi — I'd love to hear from you.`),
+    ctaButton('Book a Free 15-Min Call', 'https://cal.com/summit-health/15min'),
+  ].join('')
+  return wrapEmail('Plans Change — And That\'s OK', body)
+}
+
+function buildDay5AppHtml(firstName: string): string {
+  const body = [
+    heading(`${firstName}, let's talk about reflection`),
+    paragraph(`As your week moves along, you'll start to notice what works and what blocks you. A quick weekly reflection is where you capture it.`),
+    subheading('Why reflection matters'),
+    bulletList([
+      `<strong>Document and learn.</strong> What will you do next time to adjust? That single question is more powerful than any streak counter.`,
+      `<strong>Build pre-planning skills.</strong> Anticipating challenges before they happen is a skill you'll develop over time. It applies far beyond health.`,
+      `<strong>Get ahead, not behind.</strong> With reflection, you'll have a plan ready when the inevitable challenge comes next time.`,
+    ]),
+    appNote(`on Sunday, Summit checks in with you in <strong>Coach</strong> to walk through your week. It takes a couple of minutes. Your past reflections are in the <strong>Habits</strong> tab. Miss a week? No worries — pick it up the next one.`),
+  ].join('')
+  return wrapEmail('The Power of Weekly Reflection', body)
+}
+
+function buildDay6AppHtml(firstName: string): string {
+  const body = [
+    heading('Your weekly fuel'),
+    paragraph(`Hi ${firstName} — each Monday, Summit emails you a personalized <strong>Weekly Digest</strong>. Here's what makes it different from a typical brand email:`),
+    bulletList([
+      `<strong>It's personal.</strong> We use your vision, habits, and weekly reflection to craft coaching and resources that are relevant to <em>your</em> journey.`,
+      `<strong>It starts with a TLDR</strong> and a "if you could do just one thing, try this" suggestion — in the spirit of experimentation and learning.`,
+      `<strong>Resources are saved for you.</strong> Every article and video from your digest shows up in the <strong>Guides</strong> tab. Pin your favorites, share them, or swipe away what's not useful.`,
+    ]),
+    paragraph(`<em>No action needed today. Your first digest is on its way.</em>`),
+  ].join('')
+  return wrapEmail('Your Weekly Fuel', body)
+}
+
+function buildDay7AppHtml(firstName: string): string {
+  const body = [
+    heading(`${firstName}, you've made it a week`),
+    paragraph(`Behavior change is hard, and it takes time. This is why so many apps lose users so quickly — especially ones that demand daily interaction and punish you for missing a day.`),
+    paragraph(`Summit is different. We aim to support you through ups <em>and</em> downs, and we fully understand that behavior change isn't a straight line.`),
+    subheading('What to know going forward'),
+    bulletList([
+      `<strong>You have dials, not switches.</strong> Adjust habits, days, times and check-ins anytime. Turn things down when life gets heavy. Turn them back up when you're ready.`,
+      `<strong>Real outcomes take many forms.</strong> Summit users have reported feeling better, having greater confidence and autonomy, more peace, and more energy. Progress isn't always what you expect.`,
+      `<strong>Refine your vision.</strong> It grows with you. Tap it at the top of Today to add detail or shift your focus. The clearer it gets, the more useful Summit becomes.`,
+      `<strong>It's OK to take a break.</strong> If you ever need to step away, Summit will be here when you come back. No guilt. No "you missed 47 days" notifications.`,
+    ]),
+  ].join('')
+  return wrapEmail('Your First Week with Summit', body)
+}
+
 // ─── Day 13: Trial ends tomorrow ─────────────────────────────────────
 
 /** Removes the "P.S. ... trial ..." paragraph from an onboarding email. */
@@ -324,6 +434,8 @@ interface OnboardingDay {
   emailType: string
   subject: (firstName: string) => string
   buildHtml: (firstName: string) => string
+  /** App members' version (no web links). Falls back to buildHtml. */
+  buildAppHtml?: (firstName: string) => string
 }
 
 const ONBOARDING_DAYS: OnboardingDay[] = [
@@ -332,36 +444,42 @@ const ONBOARDING_DAYS: OnboardingDay[] = [
     emailType: 'onboarding_day_2',
     subject: (name) => `${name}, let's talk about your vision`,
     buildHtml: buildDay2Html,
+    buildAppHtml: buildDay2AppHtml,
   },
   {
     day: 3,
     emailType: 'onboarding_day_3',
     subject: (name) => `${name}, let's set up your habits`,
     buildHtml: buildDay3Html,
+    buildAppHtml: buildDay3AppHtml,
   },
   {
     day: 4,
     emailType: 'onboarding_day_4',
     subject: () => `Plans change — and that's OK`,
     buildHtml: buildDay4Html,
+    buildAppHtml: buildDay4AppHtml,
   },
   {
     day: 5,
     emailType: 'onboarding_day_5',
     subject: (name) => `${name}, let's talk about reflection`,
     buildHtml: buildDay5Html,
+    buildAppHtml: buildDay5AppHtml,
   },
   {
     day: 6,
     emailType: 'onboarding_day_6',
     subject: () => `Your weekly fuel is coming`,
     buildHtml: buildDay6Html,
+    buildAppHtml: buildDay6AppHtml,
   },
   {
     day: 7,
     emailType: 'onboarding_day_7',
     subject: (name) => `${name}, you've made it a week!`,
     buildHtml: buildDay7Html,
+    buildAppHtml: buildDay7AppHtml,
   },
   {
     day: 13,
@@ -383,6 +501,8 @@ interface OnboardingSms {
   day: number
   smsType: string
   buildBody: (firstName: string) => string
+  /** App members get this in Coach instead (no web links, no "text me"). */
+  buildAppBody: (firstName: string) => string
 }
 
 const ONBOARDING_SMS: OnboardingSms[] = [
@@ -391,36 +511,48 @@ const ONBOARDING_SMS: OnboardingSms[] = [
     smsType: 'onboarding_sms_day_2',
     buildBody: (name) =>
       `${name}, your health vision is what makes Summit \u26f0\ufe0f personal to you. The clearer it gets, the better we can coach and support you. Take a minute to revisit yours: go.summithealth.app/start`,
+    buildAppBody: (name) =>
+      `${name}, your vision is what makes Summit ⛰️ personal to you. It's at the top of Today — tap it to read it or add to it. The clearer it gets, the better we can coach you.`,
   },
   {
     day: 3,
     smsType: 'onboarding_sms_day_3',
     buildBody: (_name) =>
       `Your habits in Summit \u26f0\ufe0f are intentionally focused \u2014 we'd rather you build real momentum with a few than burn out on a long list. Set yours up here: go.summithealth.app/habits \ud83c\udfaf`,
+    buildAppBody: (_name) =>
+      `Your habits in Summit ⛰️ are intentionally focused — a few done well beats a long list. You can change days and times anytime in the Habits tab 🎯`,
   },
   {
     day: 4,
     smsType: 'onboarding_sms_day_4',
     buildBody: (name) =>
       `Hey ${name} \u2014 did you know Summit \u26f0\ufe0f can see your vision, your habits, and your progress? Text me anything \u2014 questions, goals, what's on your mind \u2014 and I'll work with what I know about you to help. You can also text BACKUP anytime to adjust your plan, or book a call with Coach Eric: cal.com/summit-health/15min \ud83d\udcac`,
+    buildAppBody: (name) =>
+      `Hey ${name} — plans change, and that's OK. Tell me here what's getting in the way or what you'd like to adjust, and we'll work it out together. Or book a call with Coach Eric: cal.com/summit-health/15min 💬`,
   },
   {
     day: 5,
     smsType: 'onboarding_sms_day_5',
     buildBody: (_name) =>
       `End of your week is coming up! Take 2 minutes to reflect \u2014 what worked, what got in the way. You can do it in the app or just wait for Sunday \u2014 I'll text you to walk through it together, nice and easy \ud83c\udf31 go.summithealth.app/reflection`,
+    buildAppBody: (_name) =>
+      `End of your week is coming up! On Sunday I'll check in here to reflect on what worked and what got in the way — nice and easy 🌱`,
   },
   {
     day: 6,
     smsType: 'onboarding_sms_day_6',
     buildBody: (_name) =>
       `Starting Monday, you'll get a personalized Weekly Digest \u2014 coaching, resources, and a 'try this' suggestion built around your journey. Keep an eye out for it \ud83d\udcec`,
+    buildAppBody: (_name) =>
+      `Starting Monday, you'll get a personalized Weekly Digest by email — coaching and a 'try this' suggestion built around your journey. The resources it picks for you show up in Guides 📬`,
   },
   {
     day: 7,
     smsType: 'onboarding_sms_day_7',
     buildBody: (_name) =>
       `One week in \u2014 that's a real milestone \ud83c\udf89 Summit \u26f0\ufe0f is built for real life, not perfection. Adjust anytime, reflect often, keep moving forward. You've got this \ud83d\udcaa`,
+    buildAppBody: (_name) =>
+      `One week in — that's a real milestone 🎉 Summit ⛰️ is built for real life, not perfection. Adjust anytime, reflect often, keep moving forward. You've got this 💪`,
   },
 ]
 
@@ -608,7 +740,9 @@ serve(async (req) => {
 
         const firstName = user.first_name || 'there'
         const subject = dayConfig.subject(firstName)
-        let html = dayConfig.buildHtml(firstName)
+        let html = isAppMember(user) && dayConfig.buildAppHtml
+          ? dayConfig.buildAppHtml(firstName)
+          : dayConfig.buildHtml(firstName)
         if (user.early_access) html = stripTrialPostscript(html)
 
         emailPayloads.push({
@@ -710,7 +844,7 @@ serve(async (req) => {
         }
 
         const firstName = user.first_name || 'there'
-        const body = smsConfig.buildBody(firstName)
+        const body = isAppMember(user) ? smsConfig.buildAppBody(firstName) : smsConfig.buildBody(firstName)
 
         const smsResult = await sendSMS(
           { to: user.phone, body, automated: true },
